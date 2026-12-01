@@ -1,0 +1,12 @@
+# ponytail: zip/error helpers are duplicated per crate; extract a shared crate when they need to change together.
+[workspace]
+members = ["docx", "excel", "pptx"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+debug = 0

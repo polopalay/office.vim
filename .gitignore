@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+._*
+
+# Vim
+*.swp
+*.swo
+*~
+
+# Test files
+*.xlsx
+*.xls
+*.csv
+*.docx
+*.pptx
+
+# Generated output
+output/
+tmp/
+
+# Rust
+**/target/
+**/Cargo.lock
