@@ -1,7 +1,14 @@
-# ponytail: zip/error helpers are duplicated per crate; extract a shared crate when they need to change together.
-[workspace]
-members = ["docx", "excel", "pptx"]
-resolver = "2"
+[package]
+name = "office"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+
+[dependencies]
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+quick-xml = "0.31"
+unicode-width = "0.1"
+ttf-parser = "0.20"
 
 [profile.release]
 opt-level = 3

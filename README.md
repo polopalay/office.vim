@@ -10,7 +10,11 @@ Plug 'polopalay/office.vim'
 
 Remove `docx.vim` and `excel.vim` first: they share load guards with this plugin, so whichever loads first wins.
 
-Needs `cargo`. Each backend is built the first time its file type is opened (`:DocxBuild`, `:ExcelBuild`, `:PptxBuild` to build by hand).
+Needs `cargo`. All file types share one backend (`rs/target/release/office`). It is built in the background at startup when missing or older than its sources (so after installing or updating the plugin), and before opening a file if still needed. `:OfficeBuild` builds by hand.
+
+## Commands
+
+Every command starts with `Office`. `:OfficeSave`, `:OfficeBold`, `:OfficeItalic` and `:OfficeGoto` act according to the buffer's file type. The former `:Docx*` and `:Excel*` names no longer exist.
 
 ## Word and Excel
 

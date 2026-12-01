@@ -6,30 +6,6 @@ if exists('g:loaded_docxPlugin')
     finish
 endif
 let g:loaded_docxPlugin = 1
-" Xác định đường dẫn gốc của plugin. Hỗ trợ 2 cách bố trí:
-"   (a) Chuẩn Vim plugin: docxPlugin.vim nằm ở <plugin>/plugin/docxPlugin.vim
-"       -> s:plugin_root lùi 1 cấp ra <plugin>/, rs/ là sibling.
-"   (b) Flat: docxPlugin.vim nằm thẳng trong <plugin>/, rs/ cùng cấp.
-" Cách dò: thử cả 2 vị trí Cargo.toml, lấy cái tồn tại; nếu không có nào,
-" mặc định theo (a) để báo lỗi rõ ràng cho user khi build.
-let s:script_dir = fnamemodify(expand('<sfile>:p:h'), ':p:h')
-let s:parent_dir = fnamemodify(s:script_dir, ':h')
-if filereadable(s:parent_dir . '/rs/Cargo.toml')
-    " Trường hợp (a): nằm trong plugin/<file>.vim
-    let s:rs_root = s:parent_dir . '/rs'
-elseif filereadable(s:script_dir . '/rs/Cargo.toml')
-    " Trường hợp (b): flat layout
-    let s:rs_root = s:script_dir . '/rs'
-else
-    " Không tìm thấy — vẫn set theo (a) để báo lỗi rõ khi user gõ :DocxBuild
-    let s:rs_root = s:parent_dir . '/rs'
-endif
-" Xác định đường dẫn tới binary docx đã build (release)
-if has('win32') || has('win64')
-    let s:docx_bin = s:rs_root . '/target/release/docx.exe'
-else
-    let s:docx_bin = s:rs_root . '/target/release/docx'
-endif
 " ============================================================================
 " INIT - AUTOCMD MỞ FILE / FILETYPE / OVERRIDE ZIP
 " ============================================================================
@@ -59,31 +35,6 @@ augroup DocxFiletype
     autocmd!
     autocmd BufRead,BufNewFile *.docx setfiletype docx
 augroup END
-" ----------------------------------------------------------------------------
-" Đảm bảo binary docx đã build, nếu chưa thì build
-" ----------------------------------------------------------------------------
-function! s:EnsureBuilt() abort
-    " Build lại cả khi source mới hơn binary (sau khi cập nhật plugin).
-    let l:src = glob(s:rs_root . '/docx/src/*.rs', 0, 1) + [s:rs_root . '/Cargo.toml', s:rs_root . '/docx/Cargo.toml']
-    if filereadable(s:docx_bin)
-                \ && getftime(s:docx_bin) >= max(map(l:src, 'getftime(v:val)'))
-        return 1
-    endif
-    echo 'Building docx...'
-    if executable('cargo') == 0
-        echoerr 'cargo not found in PATH'
-        return filereadable(s:docx_bin)
-    endif
-    let l:cmd =
-                \ 'cargo build --release -p docx --manifest-path '
-                \ . shellescape(s:rs_root . '/Cargo.toml')
-    let l:out = systemlist(l:cmd)
-    if v:shell_error
-        echoerr join(l:out, "\n")
-        return 0
-    endif
-    return filereadable(s:docx_bin)
-endfunction
 " ============================================================================
 " HIGHLIGHT - tô màu theo style metadata từ binary
 " ============================================================================
@@ -101,12 +52,12 @@ function! DocxSetupHighlight()
     highlight default DocxHoverPopup  guibg=#2d2d3a guifg=#e0e0e0 ctermbg=237 ctermfg=255
     highlight default DocxHoverBorder guifg=#7080a0 ctermfg=103
     " :syntax là buffer-local (matchadd cũ dính theo window, lan sang buffer khác)
-    call s:DocxSyntax()
+    call s:OfficeSyntax()
     " --- Style thực từ DOCX + đường ngăn trang ---
-    call s:DocxApplyCellStyles()
-    call s:DocxApplyPageBreaks()
+    call s:OfficeApplyCellStyles()
+    call s:OfficeApplyPageBreaks()
 endfunction
-function! s:DocxSyntax() abort
+function! s:OfficeSyntax() abort
     syntax clear
     syntax match DocxBorder /[+|┌┐└┘├┤┬┴┼─│┊]\|-\+/
     syntax match DocxHeading /^#\+ .*$/
@@ -115,7 +66,7 @@ function! s:DocxSyntax() abort
 endfunction
 augroup DocxSyntaxGroup
     autocmd!
-    autocmd Syntax docx call s:DocxSyntax()
+    autocmd Syntax docx call s:OfficeSyntax()
 augroup END
 " ----------------------------------------------------------------------------
 " Highlight theo toạ độ: extmark (Neovim) / text property (Vim), buffer-local
@@ -124,14 +75,14 @@ augroup END
 if has('nvim')
     let s:ns = nvim_create_namespace('docx_vim')
 endif
-function! s:DocxClearMarks() abort
+function! s:OfficeClearMarks() abort
     if has('nvim')
         call nvim_buf_clear_namespace(0, s:ns, 0, -1)
     elseif has('textprop')
         call prop_clear(1, line('$'))
     endif
 endfunction
-function! s:DocxMark(group, line, col, len, ...) abort
+function! s:OfficeMark(group, line, col, len, ...) abort
     " đối số thêm = độ ưu tiên (nền ô thấp hơn style chữ)
     let l:priority = a:0 ? a:1 : 200
     if has('nvim')
@@ -145,7 +96,7 @@ function! s:DocxMark(group, line, col, len, ...) abort
     endif
 endfunction
 " Màu nền ô bảng; chữ đen/trắng theo độ sáng của nền.
-function! s:DocxApplyShades() abort
+function! s:OfficeApplyShades() abort
     for l:item in get(b:, 'docx_shades', [])
         let [l:line, l:cs, l:ce] = [str2nr(l:item[0]), str2nr(l:item[1]), str2nr(l:item[2])]
         let l:hex = l:item[3]
@@ -159,15 +110,15 @@ function! s:DocxApplyShades() abort
         let l:fg = l:light > 1280 ? '000000' : 'FFFFFF'
         let l:group = 'DocxShade_' . l:hex
         execute printf('highlight %s guibg=#%s guifg=#%s ctermbg=%d ctermfg=%d', l:group, l:hex, l:fg,
-                    \ s:DocxHexToCterm(l:hex), s:DocxHexToCterm(l:fg))
-        call s:DocxMark(l:group, l:line, l:from + 1, l:to - l:from, 100)
+                    \ s:OfficeHexToCterm(l:hex), s:OfficeHexToCterm(l:fg))
+        call s:OfficeMark(l:group, l:line, l:from + 1, l:to - l:from, 100)
     endfor
 endfunction
 " ----------------------------------------------------------------------------
 " Đường ngăn trang: dòng ảo phía trên dòng mở đầu trang, KHÔNG nằm trong
 " buffer nên không ảnh hưởng khi lưu. "~" = ngắt trang ước lượng.
 " ----------------------------------------------------------------------------
-function! s:DocxApplyPageBreaks() abort
+function! s:OfficeApplyPageBreaks() abort
     " cuối mỗi section: dòng ảo phía dưới
     for l:note in get(b:, 'docx_notes', [])
         let l:line = str2nr(l:note[0])
@@ -202,10 +153,10 @@ function! s:DocxApplyPageBreaks() abort
     endfor
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxHighlightGroupName(): sinh tên highlight group duy nhất, ổn định
+" s:OfficeHighlightGroupName(): sinh tên highlight group duy nhất, ổn định
 " theo tổ hợp (bold, italic, size_pt, color_hex).
 " ----------------------------------------------------------------------------
-function! s:DocxHighlightGroupName(bold, italic, size_pt, color_hex, hl, flags) abort
+function! s:OfficeHighlightGroupName(bold, italic, size_pt, color_hex, hl, flags) abort
     let l:flags = substitute(substitute(a:flags, '\^', 'P', ''), '-', '', '')
     let l:key = a:bold . a:italic . '_' . a:size_pt . '_' . a:color_hex . '_' . a:hl . '_' . l:flags
     let l:key = substitute(l:key, '[^A-Za-z0-9_]', '_', 'g')
@@ -233,7 +184,7 @@ let s:docx_highlight_hex = {
             \ 'black':       '000000',
             \ 'white':       'FFFFFF',
             \ }
-function! s:DocxDefineHighlight(group, bold, italic, color_hex, hl, flags) abort
+function! s:OfficeDefineHighlight(group, bold, italic, color_hex, hl, flags) abort
     let l:attrs = []
     if a:bold
         call add(l:attrs, 'bold')
@@ -258,22 +209,22 @@ function! s:DocxDefineHighlight(group, bold, italic, color_hex, hl, flags) abort
                 \ . ' gui=' . l:gui_attr
     if a:color_hex !=# '-'
         let l:cmd .= ' guifg=#' . a:color_hex
-        let l:cmd .= ' ctermfg=' . s:DocxHexToCterm(a:color_hex)
+        let l:cmd .= ' ctermfg=' . s:OfficeHexToCterm(a:color_hex)
     endif
     if a:hl !=# '-'
         let l:bg_hex = get(s:docx_highlight_hex, a:hl, '')
         if !empty(l:bg_hex)
             let l:cmd .= ' guibg=#' . l:bg_hex
-            let l:cmd .= ' ctermbg=' . s:DocxHexToCterm(l:bg_hex)
+            let l:cmd .= ' ctermbg=' . s:OfficeHexToCterm(l:bg_hex)
         endif
     endif
     execute l:cmd
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxHexToCterm(): quy đổi gần đúng "RRGGBB" -> mã màu xterm-256 cho
+" s:OfficeHexToCterm(): quy đổi gần đúng "RRGGBB" -> mã màu xterm-256 cho
 " terminal không hỗ trợ guifg trực tiếp.
 " ----------------------------------------------------------------------------
-function! s:DocxHexToCterm(hex) abort
+function! s:OfficeHexToCterm(hex) abort
     let l:r = str2nr(a:hex[0:1], 16)
     let l:g = str2nr(a:hex[2:3], 16)
     let l:b = str2nr(a:hex[4:5], 16)
@@ -286,16 +237,16 @@ endfunction
 " :highlight nhiều lần không cần thiết cho cùng 1 tổ hợp style.
 let s:docx_hl_defined = {}
 " ----------------------------------------------------------------------------
-" s:DocxApplyCellStyles(): đọc b:docx_style_meta, tạo highlight group tương
+" s:OfficeApplyCellStyles(): đọc b:docx_style_meta, tạo highlight group tương
 " ứng và gọi matchaddpos() để tô đúng vùng buffer.
 "
 " b:docx_style_meta = list of [line, char_start, char_end, bold, italic,
 " size_pt, color_hex]. char_start/char_end là 1-based char index (giống
 " Excel plugin), cần convert qua byteidx() trước khi gọi matchaddpos().
 " ----------------------------------------------------------------------------
-function! s:DocxApplyCellStyles() abort
-    call s:DocxClearMarks()
-    call s:DocxApplyShades()
+function! s:OfficeApplyCellStyles() abort
+    call s:OfficeClearMarks()
+    call s:OfficeApplyShades()
     if !exists('b:docx_style_meta') || empty(b:docx_style_meta)
         return
     endif
@@ -314,25 +265,25 @@ function! s:DocxApplyCellStyles() abort
         if l:byte_len <= 0
             continue
         endif
-        let l:group = s:DocxHighlightGroupName(l:bold, l:italic, l:size_pt, l:color_hex, l:hl, l:flags)
+        let l:group = s:OfficeHighlightGroupName(l:bold, l:italic, l:size_pt, l:color_hex, l:hl, l:flags)
         if !get(s:docx_hl_defined, l:group, 0)
-            call s:DocxDefineHighlight(l:group, l:bold, l:italic, l:color_hex, l:hl, l:flags)
+            call s:OfficeDefineHighlight(l:group, l:bold, l:italic, l:color_hex, l:hl, l:flags)
             let s:docx_hl_defined[l:group] = 1
         endif
-        call s:DocxMark(l:group, l:line, l:byte_start + 1, l:byte_len)
+        call s:OfficeMark(l:group, l:line, l:byte_start + 1, l:byte_len)
     endfor
 endfunction
 " ============================================================================
 " PARAGRAPH LOOKUP - tìm paragraph_id theo cursor / visual selection
 " ============================================================================
 " ----------------------------------------------------------------------------
-" s:DocxParaIdAtLine(line): trả về paragraph_id (vd "P3") của line, hoặc ''
+" s:OfficeParaIdAtLine(line): trả về paragraph_id (vd "P3") của line, hoặc ''
 " nếu line không phải dòng paragraph (dòng border bảng, dòng ngoài table).
 "
 " b:docx_para_map = list of [line, para_id]. DOCX dùng 1 paragraph = 1 line
 " buffer (đơn vị duy nhất), nên không cần check char range như cell map.
 " ----------------------------------------------------------------------------
-function! s:DocxParaIdAtLine(line) abort
+function! s:OfficeParaIdAtLine(line) abort
     " Dòng border/marker không có entry -> paragraph gần nhất phía trên.
     let l:map = get(b:, 'docx_para_by_line', {})
     let l:line = a:line
@@ -345,17 +296,17 @@ function! s:DocxParaIdAtLine(line) abort
     return ''
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxParaIdAtCursor(): trả về paragraph_id tại dòng cursor hiện tại.
+" s:OfficeParaIdAtCursor(): trả về paragraph_id tại dòng cursor hiện tại.
 " ----------------------------------------------------------------------------
-function! s:DocxParaIdAtCursor() abort
-    return s:DocxParaIdAtLine(line('.'))
+function! s:OfficeParaIdAtCursor() abort
+    return s:OfficeParaIdAtLine(line('.'))
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxParaIdsInRange(line1, line2): trả về list paragraph_id (không trùng)
+" s:OfficeParaIdsInRange(line1, line2): trả về list paragraph_id (không trùng)
 " cho mọi line trong [line1, line2]. Bỏ qua các dòng không có paragraph
 " (border của table).
 " ----------------------------------------------------------------------------
-function! s:DocxParaIdsInRange(line1, line2) abort
+function! s:OfficeParaIdsInRange(line1, line2) abort
     let l:ids = []
     let l:seen = {}
     if !exists('b:docx_para_map')
@@ -374,17 +325,17 @@ function! s:DocxParaIdsInRange(line1, line2) abort
     return l:ids
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxResolveTargetParas(line1, line2): trả về danh sách paragraph_id cần
-" áp style. Tương tự s:ExcelResolveTargetCells trong excelPlugin.vim:
+" s:OfficeResolveTargetParas(line1, line2): trả về danh sách paragraph_id cần
+" áp style. Tương tự s:OfficeResolveTargetCells trong excelPlugin.vim:
 "   - Nếu line1 != line2: explicit range -> dùng range đó.
 "   - Nếu line1 == line2 nhưng marks '<'/'>' định nghĩa 1 vùng VÀ cursor
 "     vẫn nằm trong vùng đó (Visual mode mới vừa Esc): dùng marks.
 "   - Còn lại: Normal mode tại cursor -> 1 paragraph.
 " ----------------------------------------------------------------------------
-function! s:DocxResolveTargetParas(line1, line2) abort
+function! s:OfficeResolveTargetParas(line1, line2) abort
     " Explicit range: ưu tiên hơn marks (vd :5,10DocxBold).
     if a:line1 != a:line2
-        let l:ids = s:DocxParaIdsInRange(a:line1, a:line2)
+        let l:ids = s:OfficeParaIdsInRange(a:line1, a:line2)
         if empty(l:ids)
             echoerr 'Selection does not cover any paragraph'
             return []
@@ -403,7 +354,7 @@ function! s:DocxResolveTargetParas(line1, line2) abort
                 \ && l:lt_line <= a:line1 && a:line1 <= l:gt_line
 
     if l:marks_relevant
-        let l:ids = s:DocxParaIdsInRange(l:lt_line, l:gt_line)
+        let l:ids = s:OfficeParaIdsInRange(l:lt_line, l:gt_line)
         if empty(l:ids)
             echoerr 'Selection does not cover any paragraph'
             return []
@@ -412,7 +363,7 @@ function! s:DocxResolveTargetParas(line1, line2) abort
     endif
 
     " Normal mode: cursor tại 1 paragraph.
-    let l:pid = s:DocxParaIdAtCursor()
+    let l:pid = s:OfficeParaIdAtCursor()
     if empty(l:pid)
         echoerr 'Cursor is not on a paragraph (border line or outside content?)'
         return []
@@ -423,11 +374,11 @@ endfunction
 " METADATA PARSING - tách @@STYLE@@ / @@PARAMAP@@ khỏi output binary
 " ============================================================================
 " ----------------------------------------------------------------------------
-" s:DocxParseMeta(): tách khối @@STYLE@@...@@END@@ và @@PARAMAP@@...
+" s:OfficeParseMeta(): tách khối @@STYLE@@...@@END@@ và @@PARAMAP@@...
 " @@PARAMAPEND@@ khỏi output thô của binary docx.
 " Trả về [content_lines, style_list, paramap_list].
 " ----------------------------------------------------------------------------
-function! s:DocxParseMeta(output) abort
+function! s:OfficeParseMeta(output) abort
     let l:marker_idx = index(a:output, '@@STYLE@@')
     if l:marker_idx == -1
         return [a:output, [], [], []]
@@ -534,7 +485,7 @@ function! s:DocxParseMeta(output) abort
     return [l:content_lines, l:styles, l:paramap, l:listinfo]
 endfunction
 " Khối @@PAGEBREAK@@: [line, số trang, ước lượng?]
-function! s:DocxParsePageBreaks(output) abort
+function! s:OfficeParsePageBreaks(output) abort
     let l:a = index(a:output, '@@PAGEBREAK@@')
     let l:b = index(a:output, '@@PAGEBREAKEND@@')
     if l:a == -1 || l:b <= l:a + 1
@@ -543,7 +494,7 @@ function! s:DocxParsePageBreaks(output) abort
     return map(a:output[l:a + 1 : l:b - 1], 'map(split(v:val, "\t"), "str2nr(v:val)")')
 endfunction
 " Khối @@LINKS@@: {dòng: [[cột đầu, cột cuối, đích], ...]}; đích là số dòng hoặc URL
-function! s:DocxParseLinks(output) abort
+function! s:OfficeParseLinks(output) abort
     let l:links = {}
     let l:a = index(a:output, '@@LINKS@@')
     let l:b = index(a:output, '@@LINKSEND@@')
@@ -561,7 +512,7 @@ function! s:DocxParseLinks(output) abort
     return l:links
 endfunction
 " Các dòng giữa @@NAME@@ và @@NAMEEND@@, tách theo tab.
-function! s:DocxBlock(output, name) abort
+function! s:OfficeBlock(output, name) abort
     let l:a = index(a:output, '@@' . a:name . '@@')
     let l:b = index(a:output, '@@' . a:name . 'END@@')
     if l:a == -1 || l:b <= l:a + 1
@@ -570,7 +521,7 @@ function! s:DocxBlock(output, name) abort
     return map(a:output[l:a + 1 : l:b - 1], 'split(v:val, "\t")')
 endfunction
 " Nội dung dòng nguồn/đích lúc nạp: để tìm lại sau khi thêm/xoá dòng chưa lưu.
-function! s:DocxRememberLinks() abort
+function! s:OfficeRememberLinks() abort
     let b:docx_link_tick = b:changedtick
     let b:docx_link_text = {}
     for [l:line, l:links] in items(b:docx_links)
@@ -580,7 +531,7 @@ function! s:DocxRememberLinks() abort
     endfor
 endfunction
 " Dòng hiện có nội dung `text`, gần vị trí cũ nhất; 0 nếu không còn.
-function! s:DocxFindLine(text, near) abort
+function! s:OfficeFindLine(text, near) abort
     let l:hits = filter(range(1, line('$')), {_, n -> getline(n) ==# a:text})
     call sort(l:hits, {a, b -> abs(a - a:near) - abs(b - a:near)})
     return get(l:hits, 0, 0)
@@ -609,11 +560,11 @@ function! DocxLinkAtCursor(...) abort
     return empty(l:here) ? '' : l:here[0][2]
 endfunction
 " URL do tài liệu cung cấp: chỉ http/https/mailto và phải xác nhận.
-function! s:DocxOpenUrl(url) abort
+function! s:OfficeOpenUrl(url) abort
     if a:url !~? '^\%(https\?://\|mailto:\)[^[:space:]"]*$'
         echo 'Refused to open: ' . a:url
     elseif confirm('Open ' . a:url . ' ?', "&Yes\n&No", 2) == 1
-        call system(s:DocxSystemOpenCmd() . ' ' . shellescape(a:url))
+        call system(s:OfficeSystemOpenCmd() . ' ' . shellescape(a:url))
     endif
 endfunction
 " Nhảy theo link nội bộ (mục lục, tham chiếu chéo) ở con trỏ. Trong bảng ưu
@@ -625,11 +576,11 @@ function! DocxFollowLink(...) abort
         if empty(l:target)
             return 0
         endif
-        call s:DocxOpenUrl(l:target)
+        call s:OfficeOpenUrl(l:target)
         return 1
     endif
     if b:changedtick != get(b:, 'docx_link_tick', b:changedtick)
-        let l:target = s:DocxFindLine(get(b:docx_link_text, l:target, ''), l:target)
+        let l:target = s:OfficeFindLine(get(b:docx_link_text, l:target, ''), l:target)
         if l:target == 0
             echo 'Link target was edited; :w to refresh links'
             return 1
@@ -643,12 +594,12 @@ endfunction
 " BINARY CALLER
 " ============================================================================
 " ----------------------------------------------------------------------------
-" s:DocxCmd(): gọi binary docx với 1 subcommand + args, trả về output list.
+" s:OfficeCmd(): gọi binary docx với 1 subcommand + args, trả về output list.
 " ----------------------------------------------------------------------------
-function! s:DocxCmd(mode, ...) abort
+function! s:OfficeCmd(mode, ...) abort
     let l:cmd =
-                \ shellescape(s:docx_bin)
-                \ . ' '
+                \ shellescape(office#Bin())
+                \ . ' docx '
                 \ . a:mode
                 \ . ' '
                 \ . shellescape(b:docx_file)
@@ -676,7 +627,7 @@ function! s:DocxCmd(mode, ...) abort
     let l:out = systemlist(l:cmd)
     let $DOCX_PART = ''
     if l:writes && !v:shell_error
-        call s:DocxSyncStamps(l:file, l:before)
+        call s:OfficeSyncStamps(l:file, l:before)
     endif
     " Sau khi nạp (open) hoặc tự ghi: đây là bản mà buffer đang dựa vào.
     if !v:shell_error && (a:mode ==# 'open' || (l:writes && has_key(b:docx_stamps, l:file)) || a:mode ==# 'create')
@@ -686,7 +637,7 @@ function! s:DocxCmd(mode, ...) abort
 endfunction
 " Cùng 1 file mở ở buffer khác phần (body/header): phần của nó không đổi nên
 " cập nhật mốc thời gian, nếu trước đó nó đang khớp với file.
-function! s:DocxSyncStamps(file, before) abort
+function! s:OfficeSyncStamps(file, before) abort
     for l:buf in getbufinfo()
         let l:stamps = get(l:buf.variables, 'docx_stamps', {})
         if l:buf.bufnr != bufnr('%') && get(l:stamps, a:file, []) == a:before
@@ -696,25 +647,25 @@ function! s:DocxSyncStamps(file, before) abort
     endfor
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxLoadIntoBuffer(): gọi binary 'open', parse metadata, nạp vào buffer
+" s:OfficeLoadIntoBuffer(): gọi binary 'open', parse metadata, nạp vào buffer
 " và lưu lại b:docx_style_meta / b:docx_para_map cho highlight + para lookup.
 " ----------------------------------------------------------------------------
-function! s:DocxLoadIntoBuffer(raw_output) abort
+function! s:OfficeLoadIntoBuffer(raw_output) abort
     " Không có metadata (binary cũ/lỗi) -> KHÔNG đụng buffer, tránh lần :w sau
     " ghi đè file bằng nội dung rỗng/sai.
     if index(a:raw_output, '@@STYLE@@') == -1
-        echoerr 'Unexpected output from docx binary (run :DocxBuild): ' . join(a:raw_output[:5], ' ')
+        echoerr 'Unexpected output from docx binary (run :OfficeBuild): ' . join(a:raw_output[:5], ' ')
         return 0
     endif
-    let [l:content_lines, l:styles, l:paramap, l:listinfo] = s:DocxParseMeta(a:raw_output)
+    let [l:content_lines, l:styles, l:paramap, l:listinfo] = s:OfficeParseMeta(a:raw_output)
     let b:docx_style_meta = l:styles
     let b:docx_para_map = l:paramap
     let b:docx_list_info = l:listinfo
-    let b:docx_page_breaks = s:DocxParsePageBreaks(a:raw_output)
-    let b:docx_links = s:DocxParseLinks(a:raw_output)
-    let b:docx_shades = s:DocxBlock(a:raw_output, 'SHADE')
-    let b:docx_notes = s:DocxBlock(a:raw_output, 'NOTES')
-    let b:docx_cells = s:DocxBlock(a:raw_output, 'CELLMAP')
+    let b:docx_page_breaks = s:OfficeParsePageBreaks(a:raw_output)
+    let b:docx_links = s:OfficeParseLinks(a:raw_output)
+    let b:docx_shades = s:OfficeBlock(a:raw_output, 'SHADE')
+    let b:docx_notes = s:OfficeBlock(a:raw_output, 'NOTES')
+    let b:docx_cells = s:OfficeBlock(a:raw_output, 'CELLMAP')
     " báo 1 lần khi số trang kém chính xác do thiếu font
     for l:note in b:docx_notes
         if l:note[1] ==# 'fonts' && !get(b:, 'docx_font_warned', 0)
@@ -749,14 +700,14 @@ function! s:DocxLoadIntoBuffer(raw_output) abort
     endif
     let &l:undolevels = l:undolevels
     call winrestview(l:view)
-    call s:DocxRememberLinks()
+    call s:OfficeRememberLinks()
     call DocxSetupHighlight()
-    call s:DocxUpdateStatusPara()
+    call s:OfficeUpdateStatusPara()
     call DocxHoverInfo()
     return 1
 endfunction
 " File bật Track Changes: nhắc sau khi mở và sau mỗi lần lưu.
-function! s:DocxWarnTracking() abort
+function! s:OfficeWarnTracking() abort
     for l:note in get(b:, 'docx_notes', [])
         if l:note[1] ==# 'track'
             echohl WarningMsg | echomsg l:note[2] | echohl None
@@ -764,11 +715,11 @@ function! s:DocxWarnTracking() abort
     endfor
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxUpdateStatusPara(): cập nhật b:docx_status_para với paragraph_id tại
+" s:OfficeUpdateStatusPara(): cập nhật b:docx_status_para với paragraph_id tại
 " cursor, dùng cho statusline. Cache để statusline không tính lại mỗi redraw.
 " ----------------------------------------------------------------------------
-function! s:DocxUpdateStatusPara() abort
-    let b:docx_status_para = s:DocxParaIdAtCursor()
+function! s:OfficeUpdateStatusPara() abort
+    let b:docx_status_para = s:OfficeParaIdAtCursor()
 endfunction
 " ----------------------------------------------------------------------------
 " DocxStatusLine(): hàm gọi từ 'statusline' để hiển thị paragraph_id tại
@@ -786,22 +737,22 @@ endfunction
 " ----------------------------------------------------------------------------
 " Kiểm tra đã có Excel plugin hay chưa
 " ----------------------------------------------------------------------------
-function! s:DocxHasXlsxPlugin() abort
+function! s:OfficeHasXlsxPlugin() abort
     return exists('*ExcelOpen') ||
-          \ exists(':ExcelOpen') == 2 ||
+          \ exists(':OfficeOpen') == 2 ||
           \ exists('g:loaded_excelPlugin')
 endfunction
 
 " ----------------------------------------------------------------------------
 " Kiểm tra file Excel
 " ----------------------------------------------------------------------------
-function! s:DocxIsExcelFile(path) abort
+function! s:OfficeIsExcelFile(path) abort
     return a:path =~? '\.\(xlsx\|xlsm\|xls\)$'
 endfunction
 " ----------------------------------------------------------------------------
 " Kiểm tra file DOCX (mở bằng tab Vim khác — plugin tự render qua BufReadCmd)
 " ----------------------------------------------------------------------------
-function! s:DocxIsDocxFile(path) abort
+function! s:OfficeIsDocxFile(path) abort
     return a:path =~? '\.docx$'
 endfunction
 " ----------------------------------------------------------------------------
@@ -810,7 +761,7 @@ endfunction
 " (py/js/rs/c/go/...). Cũng nhận 1 số file KHÔNG có extension theo tên quen
 " thuộc (Makefile, Dockerfile, LICENSE, README...).
 " ----------------------------------------------------------------------------
-function! s:DocxIsVimTextFile(path) abort
+function! s:OfficeIsVimTextFile(path) abort
     let l:ext_pat = '\.\(' .
                 \ 'csv\|tsv\|txt\|md\|markdown\|log\|rst\|adoc\|org\|tex\|' .
                 \ 'json\|yaml\|yml\|toml\|ini\|cfg\|conf\|env\|properties\|' .
@@ -847,7 +798,7 @@ function! DocxGoto(ref) abort
     echoerr 'Paragraph not found: ' . a:ref
 endfunction
 " ----------------------------------------------------------------------------
-" DocxGotoComplete(): Tab completion cho :DocxGoto, liệt kê toàn bộ paragraph id khả dụng (P0, P1, ...).
+" DocxGotoComplete(): Tab completion cho :OfficeGoto, liệt kê toàn bộ paragraph id khả dụng (P0, P1, ...).
 " ----------------------------------------------------------------------------
 function! DocxGotoComplete(A, L, P) abort
     if !exists('b:docx_para_map')
@@ -867,25 +818,25 @@ endfunction
 " ============================================================================
 " HEADER / FOOTER / FIELDS
 " ============================================================================
-function! s:DocxParts() abort
+function! s:OfficeParts() abort
     if !exists('b:docx_file')
         return []
     endif
-    let l:out = s:DocxCmd('parts')
+    let l:out = s:OfficeCmd('parts')
     return v:shell_error ? [] : map(l:out, 'split(v:val, "\t", 1)')
 endfunction
 function! DocxPartComplete(A, L, P) abort
-    return filter(map(s:DocxParts(), 'fnamemodify(v:val[0], ":t:r")'), 'v:val =~? "^" . a:A')
+    return filter(map(s:OfficeParts(), 'fnamemodify(v:val[0], ":t:r")'), 'v:val =~? "^" . a:A')
 endfunction
-" :DocxHeader          liệt kê header/footer
-" :DocxHeader header1  mở để xem/sửa trong cửa sổ mới (:w để lưu)
+" :OfficeHeader          liệt kê header/footer
+" :OfficeHeader header1  mở để xem/sửa trong cửa sổ mới (:w để lưu)
 function! DocxHeader(name) abort
     if !exists('b:docx_file')
         echoerr 'This buffer is not a DOCX file'
         return
     endif
     if empty(a:name)
-        let l:parts = s:DocxParts()
+        let l:parts = s:OfficeParts()
         for [l:part, l:use, l:text] in l:parts
             echo printf('%-10s %-30s %s', fnamemodify(l:part, ':t:r'), l:use, l:text)
         endfor
@@ -901,23 +852,23 @@ function! DocxHeader(name) abort
     " tên buffer không được kết thúc bằng .docx (khớp autocmd *.docx)
     execute 'split ' . fnameescape('docxpart://' . b:docx_file . '::' . a:name)
 endfunction
-function! s:DocxOpenPart() abort
+function! s:OfficeOpenPart() abort
     let l:m = matchlist(expand('<amatch>'), '^docxpart://\(.*\)::\(\%(header\|footer\)\d*\)$')
-    if empty(l:m) || !s:EnsureBuilt()
+    if empty(l:m) || !office#EnsureBuilt()
         return
     endif
     let b:docx_part = 'word/' . l:m[2] . '.xml'
     let b:docx_file = l:m[1]
     let b:docx_buffer = 1
-    let l:output = s:DocxCmd('open')
+    let l:output = s:OfficeCmd('open')
     if v:shell_error
         echoerr join(l:output, "\n")
         return
     endif
-    if !s:DocxLoadIntoBuffer(l:output)
+    if !s:OfficeLoadIntoBuffer(l:output)
         return
     endif
-    call s:DocxSetupBufferOptions()
+    call s:OfficeSetupBufferOptions()
     " :w luôn ghi vào part, không coi tên buffer là file đích
     autocmd! DocxBuffer BufWriteCmd <buffer>
     autocmd DocxBuffer BufWriteCmd <buffer> call DocxSave()
@@ -925,7 +876,7 @@ function! s:DocxOpenPart() abort
 endfunction
 augroup DocxParts
     autocmd!
-    autocmd BufReadCmd docxpart://* call s:DocxOpenPart()
+    autocmd BufReadCmd docxpart://* call s:OfficeOpenPart()
 augroup END
 function! DocxChangesComplete(A, L, P) abort
     return filter(['accept', 'reject'], 'v:val =~? "^" . a:A')
@@ -943,12 +894,12 @@ function! DocxChanges(what) abort
     if confirm(a:what . ' ALL tracked changes and write the file?', "&Yes\n&No", 2) != 1
         return
     endif
-    let l:out = s:DocxCmd('changes', a:what)
+    let l:out = s:OfficeCmd('changes', a:what)
     if v:shell_error
         echoerr join(l:out, "\n")
         return
     endif
-    if s:DocxLoadIntoBuffer(l:out)
+    if s:OfficeLoadIntoBuffer(l:out)
         set nomodified
         echo 'Tracked changes: ' . a:what . 'ed'
     endif
@@ -960,7 +911,7 @@ function! DocxUpdateFields(arg) abort
         return
     endif
     let l:on = a:arg ==# 'off' ? 'off' : 'on'
-    let l:out = s:DocxCmd('updatefields', l:on)
+    let l:out = s:OfficeCmd('updatefields', l:on)
     if v:shell_error
         echoerr join(l:out, "\n")
         return
@@ -971,25 +922,6 @@ endfunction
 " CORE FUNCTIONS - OPEN / SAVE
 " ============================================================================
 " ----------------------------------------------------------------------------
-" DocxBuild(): build binary docx
-" ----------------------------------------------------------------------------
-function! DocxBuild() abort
-    if executable('cargo') == 0
-        echoerr 'cargo not found in PATH'
-        return
-    endif
-    echo 'Building rs...'
-    let l:cmd =
-                \ 'cargo build --release -p docx --manifest-path '
-                \ . shellescape(s:rs_root . '/Cargo.toml')
-    let l:out = systemlist(l:cmd)
-    if v:shell_error
-        echoerr join(l:out, "\n")
-        return
-    endif
-    echo 'Build success: ' . s:docx_bin
-endfunction
-" ----------------------------------------------------------------------------
 " DocxNew(): tạo file .docx MỚI (chưa tồn tại) — gọi binary `create` để
 " sinh template DOCX trống, rồi mở như bình thường. Dùng cho BufNewFile.
 " ----------------------------------------------------------------------------
@@ -997,8 +929,8 @@ function! DocxNew() abort
     if exists('b:docx_buffer')
         return
     endif
-    call s:DocxLock()
-    if !s:EnsureBuilt()
+    call s:OfficeLock()
+    if !office#EnsureBuilt()
         echoerr 'Build failed'
         return
     endif
@@ -1009,23 +941,23 @@ function! DocxNew() abort
     let b:docx_file = fnamemodify(l:file, ':p')
     " Tạo template DOCX trống tại path qua binary `create`. Binary cũng
     " emit luôn output 'open' (text + metadata) để load thẳng vào buffer.
-    let l:output = s:DocxCmd('create')
+    let l:output = s:OfficeCmd('create')
     if v:shell_error
         echoerr join(l:output, "\n")
         return
     endif
-    if !s:DocxLoadIntoBuffer(l:output)
+    if !s:OfficeLoadIntoBuffer(l:output)
         return
     endif
     let b:docx_buffer = 1
-    call s:DocxSetupBufferOptions()
+    call s:OfficeSetupBufferOptions()
     set nomodified
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxSetupBufferOptions(): thiết lập options + autocmd + mapping cho
+" s:OfficeSetupBufferOptions(): thiết lập options + autocmd + mapping cho
 " buffer DOCX. Tách riêng để DocxOpen() và DocxNew() cùng dùng.
 " ----------------------------------------------------------------------------
-function! s:DocxSetupBufferOptions() abort
+function! s:OfficeSetupBufferOptions() abort
     " Thiết lập buffer giống Excel plugin:
     " - buftype=acwrite: ghi qua BufWriteCmd
     " - bufhidden=hide: ẩn khi đóng tab
@@ -1047,7 +979,7 @@ function! s:DocxSetupBufferOptions() abort
     augroup DocxBuffer
         autocmd! * <buffer>
         autocmd BufWriteCmd <buffer> call DocxSave(expand('<amatch>'))
-        autocmd CursorMoved,CursorMovedI <buffer> call s:DocxUpdateStatusPara()
+        autocmd CursorMoved,CursorMovedI <buffer> call s:OfficeUpdateStatusPara()
         " Cập nhật thông tin style trên statusline khi cursor di chuyển
         " (thay cho popup hover cũ trên CursorHold — hiển thị ngay, không
         " che nội dung buffer). Chỉ dùng CursorMoved (Normal mode), KHÔNG
@@ -1086,7 +1018,7 @@ function! s:DocxSetupBufferOptions() abort
     inoremap <buffer> <expr> <CR> <SID>DocxSmartCR()
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxSmartCR(): trả về keys thay cho <CR> gốc khi gõ Enter trong Insert
+" s:OfficeSmartCR(): trả về keys thay cho <CR> gốc khi gõ Enter trong Insert
 " mode trên buffer DOCX. Trên dòng table -> chèn paragraph mới trong cell
 " qua DocxListAdd() (text bên PHẢI con trỏ KHÔNG được tách sang dòng mới —
 " giống hành vi `o`, không phải Enter true split — trade-off chấp nhận
@@ -1096,7 +1028,7 @@ endfunction
 " thích với hạn chế của <expr> mapping (không được sửa buffer trực tiếp
 " trong khi đang evaluate expression).
 " ----------------------------------------------------------------------------
-function! s:DocxSmartCR() abort
+function! s:OfficeSmartCR() abort
     if getline('.') =~# '^│'
         " Trên dòng table: thoát Insert -> SAVE buffer hiện tại xuống file
         " (để text user vừa gõ trong cell không bị mất, vì DocxListAdd
@@ -1130,18 +1062,18 @@ endfunction
 " DocxOpen(): đọc file .docx qua binary, hiển thị nội dung text trong buffer
 " ----------------------------------------------------------------------------
 " Khoá buffer trước khi nạp: nếu mở lỗi, :w không thể ghi đè file bằng
-" buffer rỗng. s:DocxSetupBufferOptions() mở khoá khi nạp thành công.
-function! s:DocxLock() abort
+" buffer rỗng. s:OfficeSetupBufferOptions() mở khoá khi nạp thành công.
+function! s:OfficeLock() abort
     setlocal buftype=nofile noswapfile nomodifiable
     augroup DocxBuffer
         autocmd! * <buffer>
     augroup END
 endfunction
 function! DocxOpen()
-    call s:DocxLock()
+    call s:OfficeLock()
     " Không chặn gọi lại: :e / :e! phải nạp lại nội dung, nếu không buffer
     " rỗng và :w sẽ xoá trắng file.
-    if !s:EnsureBuilt()
+    if !office#EnsureBuilt()
         echoerr 'Build failed'
         return
     endif
@@ -1151,12 +1083,7 @@ function! DocxOpen()
         let l:file = expand('%:p')
     endif
     let b:docx_file = fnamemodify(l:file, ':p')
-    if !executable(s:docx_bin) && !filereadable(s:docx_bin)
-        echoerr 'docx binary not found: ' . s:docx_bin
-        unlet! b:docx_buffer
-        return
-    endif
-    let l:output = s:DocxCmd('open')
+    let l:output = s:OfficeCmd('open')
     if v:shell_error
         " File tồn tại nhưng KHÔNG phải DOCX zip hợp lệ (vd file rỗng do
         " `vim newfile.docx` tạo, hoặc plain text với đuôi .docx). Thử
@@ -1165,16 +1092,16 @@ function! DocxOpen()
         " CHỈ tạo mới khi file rỗng; file hỏng/mã hoá không được ghi đè.
         " -1 = chưa tồn tại (:e new.docx), 0 = rỗng
         if index([0, -1], getfsize(b:docx_file)) >= 0
-            let l:recreate = s:DocxCmd('create')
+            let l:recreate = s:OfficeCmd('create')
             if v:shell_error
                 echoerr join(l:recreate, "\n")
                 unlet! b:docx_buffer
                 return
             endif
-            if !s:DocxLoadIntoBuffer(l:recreate)
+            if !s:OfficeLoadIntoBuffer(l:recreate)
                 return
             endif
-            call s:DocxSetupBufferOptions()
+            call s:OfficeSetupBufferOptions()
             set nomodified
             echo 'Created new blank DOCX (file was not a valid .docx)'
             return
@@ -1183,12 +1110,12 @@ function! DocxOpen()
         unlet! b:docx_buffer
         return
     endif
-    if !s:DocxLoadIntoBuffer(l:output)
+    if !s:OfficeLoadIntoBuffer(l:output)
         return
     endif
-    call s:DocxSetupBufferOptions()
+    call s:OfficeSetupBufferOptions()
     set nomodified
-    call s:DocxWarnTracking()
+    call s:OfficeWarnTracking()
 endfunction
 " ----------------------------------------------------------------------------
 " DocxSave(): lưu buffer text trở lại file .docx qua binary, sau đó reload
@@ -1223,7 +1150,7 @@ function! DocxSave(...)
     " Binary save emit luôn output 'open' -> cập nhật tại chỗ, 1 process.
     let l:origin = b:docx_file
     let b:docx_file = l:target
-    let l:result = s:DocxCmd('save', l:tmp)
+    let l:result = s:OfficeCmd('save', l:tmp)
     let l:failed = v:shell_error
     if !l:failed && !l:other
         let b:docx_stamps[l:origin] = [getftime(l:origin), getfsize(l:origin)]
@@ -1241,15 +1168,15 @@ function! DocxSave(...)
         echo 'Written: ' . l:target
         return
     endif
-    if !s:DocxLoadIntoBuffer(l:result)
+    if !s:OfficeLoadIntoBuffer(l:result)
         return
     endif
     set nomodified
     echo 'DOCX saved'
-    call s:DocxWarnTracking()
+    call s:OfficeWarnTracking()
 endfunction
 " Lưu trước khi chạy lệnh sửa thẳng file qua binary. 1 = an toàn để tiếp tục.
-function! s:DocxFlush() abort
+function! s:OfficeFlush() abort
     if &modified
         call DocxSave()
     endif
@@ -1259,15 +1186,15 @@ endfunction
 " STYLE COMMANDS
 " ============================================================================
 " ----------------------------------------------------------------------------
-" Bộ màu chuẩn (khớp với Rust) cho completion :DocxColor.
+" Bộ màu chuẩn (khớp với Rust) cho completion :OfficeColor.
 " ----------------------------------------------------------------------------
 let s:docx_color_names = ['red', 'green', 'blue', 'yellow', 'orange', 'purple', 'gray', 'white', 'black', 'none']
 " ----------------------------------------------------------------------------
-" s:DocxRunStyleCmd(): gọi binary setstyle cho tất cả paragraph trong
-" para_ids (comma-joined), rồi reload buffer. Tương tự s:ExcelRunStyleCmd
+" s:OfficeRunStyleCmd(): gọi binary setstyle cho tất cả paragraph trong
+" para_ids (comma-joined), rồi reload buffer. Tương tự s:OfficeRunStyleCmd
 " trong excelPlugin.vim. Batch 1 lần spawn process cho cả vùng.
 " ----------------------------------------------------------------------------
-function! s:DocxRunStyleCmd(attr, para_ids, value) abort
+function! s:OfficeRunStyleCmd(attr, para_ids, value) abort
     if empty(a:para_ids)
         return 0
     endif
@@ -1279,12 +1206,12 @@ function! s:DocxRunStyleCmd(attr, para_ids, value) abort
     let l:joined = join(a:para_ids, ',')
     " Binary setstyle giờ emit luôn output 'open' sau khi save -> không
     " cần gọi binary lần 2. Tiết kiệm ~50% thời gian / style command.
-    let l:result = s:DocxCmd('setstyle', l:joined, a:attr, a:value)
+    let l:result = s:OfficeCmd('setstyle', l:joined, a:attr, a:value)
     if v:shell_error
         echoerr join(l:result, "\n")
         return 0
     endif
-    call s:DocxLoadIntoBuffer(l:result)
+    call s:OfficeLoadIntoBuffer(l:result)
     set nomodified
     return 1
 endfunction
@@ -1293,11 +1220,11 @@ endfunction
 " toàn bộ paragraph trong Visual selection.
 " ----------------------------------------------------------------------------
 function! DocxBold(line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     if empty(l:ids)
         return
     endif
-    if s:DocxRunStyleCmd('togglebold', l:ids, '')
+    if s:OfficeRunStyleCmd('togglebold', l:ids, '')
         echo 'Bold toggled (' . len(l:ids) . ' paragraphs): ' . join(l:ids, ', ')
     endif
 endfunction
@@ -1305,35 +1232,35 @@ endfunction
 " DocxItalic([range]): đảo italic, tương tự DocxBold.
 " ----------------------------------------------------------------------------
 function! DocxItalic(line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     if empty(l:ids)
         return
     endif
-    if s:DocxRunStyleCmd('toggleitalic', l:ids, '')
+    if s:OfficeRunStyleCmd('toggleitalic', l:ids, '')
         echo 'Italic toggled (' . len(l:ids) . ' paragraphs): ' . join(l:ids, ', ')
     endif
 endfunction
 function! DocxUnderline(line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
-    if !empty(l:ids) && s:DocxRunStyleCmd('toggleunderline', l:ids, '')
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
+    if !empty(l:ids) && s:OfficeRunStyleCmd('toggleunderline', l:ids, '')
         echo 'Underline toggled (' . len(l:ids) . ' paragraphs)'
     endif
 endfunction
 function! DocxStrike(line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
-    if !empty(l:ids) && s:DocxRunStyleCmd('togglestrike', l:ids, '')
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
+    if !empty(l:ids) && s:OfficeRunStyleCmd('togglestrike', l:ids, '')
         echo 'Strikethrough toggled (' . len(l:ids) . ' paragraphs)'
     endif
 endfunction
 function! DocxSuper(line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
-    if !empty(l:ids) && s:DocxRunStyleCmd('togglesuper', l:ids, '')
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
+    if !empty(l:ids) && s:OfficeRunStyleCmd('togglesuper', l:ids, '')
         echo 'Superscript toggled (' . len(l:ids) . ' paragraphs)'
     endif
 endfunction
 function! DocxSub(line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
-    if !empty(l:ids) && s:DocxRunStyleCmd('togglesub', l:ids, '')
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
+    if !empty(l:ids) && s:OfficeRunStyleCmd('togglesub', l:ids, '')
         echo 'Subscript toggled (' . len(l:ids) . ' paragraphs)'
     endif
 endfunction
@@ -1341,11 +1268,11 @@ endfunction
 " DocxSize(pt, [range]): đặt font-size (đơn vị points, vd 14 hoặc 11.5).
 " ----------------------------------------------------------------------------
 function! DocxSize(pt, line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     if empty(l:ids)
         return
     endif
-    if s:DocxRunStyleCmd('size', l:ids, a:pt)
+    if s:OfficeRunStyleCmd('size', l:ids, a:pt)
         echo 'Font size = ' . a:pt . 'pt (' . len(l:ids) . ' paragraphs): ' . join(l:ids, ', ')
     endif
 endfunction
@@ -1354,16 +1281,16 @@ endfunction
 " "#RRGGBB" hoặc "none" để xoá.
 " ----------------------------------------------------------------------------
 function! DocxColor(color, line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     if empty(l:ids)
         return
     endif
-    if s:DocxRunStyleCmd('color', l:ids, a:color)
+    if s:OfficeRunStyleCmd('color', l:ids, a:color)
         echo 'Font color (' . len(l:ids) . ' paragraphs): ' . join(l:ids, ', ') . ' -> ' . a:color
     endif
 endfunction
 " ----------------------------------------------------------------------------
-" DocxColorComplete(): gợi ý tên màu chuẩn khi gõ Tab ở :DocxColor.
+" DocxColorComplete(): gợi ý tên màu chuẩn khi gõ Tab ở :OfficeColor.
 " ----------------------------------------------------------------------------
 function! DocxColorComplete(A, L, P) abort
     return filter(copy(s:docx_color_names), 'v:val =~? "^" . a:A')
@@ -1378,7 +1305,7 @@ let s:docx_font_names = [
             \ 'Helvetica', 'Comic Sans MS', '.VnTime', 'none',
             \ ]
 " ----------------------------------------------------------------------------
-" DocxFontComplete(): gợi ý tên font khi gõ Tab ở :DocxFont.
+" DocxFontComplete(): gợi ý tên font khi gõ Tab ở :OfficeFont.
 " ----------------------------------------------------------------------------
 function! DocxFontComplete(A, L, P) abort
     return filter(copy(s:docx_font_names), 'v:val =~? "^" . a:A')
@@ -1388,16 +1315,16 @@ endfunction
 " name = tên font tự do, vd "Times New Roman", "Roboto"; "none" để xoá.
 " ----------------------------------------------------------------------------
 function! DocxFont(name, line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     if empty(l:ids)
         return
     endif
-    if s:DocxRunStyleCmd('font', l:ids, a:name)
+    if s:OfficeRunStyleCmd('font', l:ids, a:name)
         echo 'Font (' . len(l:ids) . ' paragraphs): ' . join(l:ids, ', ') . ' -> ' . a:name
     endif
 endfunction
 " ----------------------------------------------------------------------------
-" Bộ alignment hợp lệ cho :DocxAlign.
+" Bộ alignment hợp lệ cho :OfficeAlign.
 " ----------------------------------------------------------------------------
 let s:docx_align_names = ['left', 'center', 'right', 'both', 'justify', 'none']
 function! DocxAlignComplete(A, L, P) abort
@@ -1407,25 +1334,25 @@ endfunction
 " DocxAlign(align, [range]): đặt căn lề. align = left/center/right/both/justify/none.
 " ----------------------------------------------------------------------------
 function! DocxAlign(align, line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     if empty(l:ids)
         return
     endif
-    if s:DocxRunStyleCmd('align', l:ids, a:align)
+    if s:OfficeRunStyleCmd('align', l:ids, a:align)
         echo 'Align (' . len(l:ids) . ' paragraphs): ' . join(l:ids, ', ') . ' -> ' . a:align
     endif
 endfunction
 " ----------------------------------------------------------------------------
 " DocxIndent(delta, line1, line2): tăng/giảm indent. delta = "+1", "-1",
-" hoặc số nguyên (set thẳng). Dùng cho :DocxIndent +1 hoặc :DocxIndent -1
-" hoặc :DocxIndent 0 (reset). Cũng được dùng làm callback cho mapping Tab.
+" hoặc số nguyên (set thẳng). Dùng cho :OfficeIndent +1 hoặc :OfficeIndent -1
+" hoặc :OfficeIndent 0 (reset). Cũng được dùng làm callback cho mapping Tab.
 " ----------------------------------------------------------------------------
 function! DocxIndent(delta, line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     if empty(l:ids)
         return
     endif
-    if s:DocxRunStyleCmd('indent', l:ids, a:delta)
+    if s:OfficeRunStyleCmd('indent', l:ids, a:delta)
         echo 'Indent ' . a:delta . ' (' . len(l:ids) . ' paragraphs)'
     endif
 endfunction
@@ -1441,19 +1368,19 @@ function! DocxHighlightComplete(A, L, P) abort
     return filter(copy(s:docx_highlight_names), 'v:val =~? "^" . a:A')
 endfunction
 function! DocxHighlight(color, line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     if empty(l:ids)
         return
     endif
-    if s:DocxRunStyleCmd('highlight', l:ids, a:color)
+    if s:OfficeRunStyleCmd('highlight', l:ids, a:color)
         echo 'Highlight (' . len(l:ids) . ' paragraphs): ' . join(l:ids, ', ') . ' -> ' . a:color
     endif
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxBuildHoverText(): build danh sách dòng text mô tả style tại cursor.
+" s:OfficeBuildHoverText(): build danh sách dòng text mô tả style tại cursor.
 " Trả về [] nếu không có gì để hiện.
 " ----------------------------------------------------------------------------
-function! s:DocxBuildHoverText() abort
+function! s:OfficeBuildHoverText() abort
     if !exists('b:docx_style_meta')
         return []
     endif
@@ -1468,7 +1395,7 @@ function! s:DocxBuildHoverText() abort
             break
         endif
     endfor
-    let l:pid = s:DocxParaIdAtCursor()
+    let l:pid = s:OfficeParaIdAtCursor()
     let l:lines = []
     if !empty(l:pid)
         call add(l:lines, '◆ ' . l:pid)
@@ -1535,11 +1462,11 @@ function! DocxHoverStatusLine() abort
 endfunction
 " ----------------------------------------------------------------------------
 " DocxHoverInfo(): main entry — gọi từ CursorMoved/CursorHold autocmd hoặc
-" :DocxInfo. Cập nhật b:docx_hover_text rồi redraw statusline (KHÔNG mở
+" :OfficeInfo. Cập nhật b:docx_hover_text rồi redraw statusline (KHÔNG mở
 " popup nữa — hiển thị ngay trên statusline để không che buffer).
 " ----------------------------------------------------------------------------
 function! DocxHoverInfo() abort
-    let b:docx_hover_text = s:DocxBuildHoverText()
+    let b:docx_hover_text = s:OfficeBuildHoverText()
     " Trigger statusline redraw ngay (không cần đợi tới event tiếp theo).
     " silent! vì redrawstatus có thể lỗi nếu gọi trong context không cho
     " phép redraw (vd ngay khi buffer chưa vẽ xong lúc load đầu tiên).
@@ -1548,7 +1475,7 @@ endfunction
 " ----------------------------------------------------------------------------
 " MEDIA / ATTACHMENT - mở image, OLE object bằng app mặc định OS
 " ----------------------------------------------------------------------------
-function! s:DocxSystemOpenCmd() abort
+function! s:OfficeSystemOpenCmd() abort
     if has('mac') || has('macunix')
         return 'open'
     elseif has('win32') || has('win64')
@@ -1557,10 +1484,10 @@ function! s:DocxSystemOpenCmd() abort
         return 'xdg-open'
     endif
 endfunction
-function! s:DocxIsImageFile(path) abort
+function! s:OfficeIsImageFile(path) abort
     return a:path =~? '\.\(png\|jpg\|jpeg\|gif\|webp\|bmp\|tiff\|tif\)$'
 endfunction
-function! s:DocxTermImageCmd(path) abort
+function! s:OfficeTermImageCmd(path) abort
     let l:p = shellescape(a:path, 1)
     let l:term_prog = $TERM_PROGRAM
     let l:term = $TERM
@@ -1585,8 +1512,8 @@ function! s:DocxTermImageCmd(path) abort
     endif
     return ''
 endfunction
-function! s:DocxRenderImageInTerm(path) abort
-    let l:cmd = s:DocxTermImageCmd(a:path)
+function! s:OfficeRenderImageInTerm(path) abort
+    let l:cmd = s:OfficeTermImageCmd(a:path)
     if empty(l:cmd)
         return 0
     endif
@@ -1597,15 +1524,15 @@ endfunction
 " Windows shell). Đặt 'term' nếu muốn render inline trong terminal hỗ trợ
 " (kitty/wezterm/sixel/chafa) — lưu ý chế độ term dùng `:!` có thể lỗi
 " "/dev/tty: device not configured" trên một số cấu hình GUI/embedded.
-if !exists('g:docx_image_open_mode')
-    let g:docx_image_open_mode = 'os'
+if !exists('g:office_image_open_mode')
+    let g:office_image_open_mode = 'os'
 endif
 " ----------------------------------------------------------------------------
-" s:DocxAttachmentNameAtLine(line_str): nếu dòng chứa marker đính kèm dạng
+" s:OfficeAttachmentNameAtLine(line_str): nếu dòng chứa marker đính kèm dạng
 " "[📎 tên_file]", trả về tên file; ngược lại trả ''. Marker do
-" :DocxInsertFile chèn (binary insertfile).
+" :OfficeInsertFile chèn (binary insertfile).
 " ----------------------------------------------------------------------------
-function! s:DocxAttachmentNameAtLine(line_str) abort
+function! s:OfficeAttachmentNameAtLine(line_str) abort
     " 📎 = U+1F4CE (decimal 128206). Match "[📎 <tên>]" — tên tới ký tự `]`.
     let l:m = matchlist(a:line_str, '\[\%(\%d128206\)\s*\([^]]\+\)\]')
     if empty(l:m)
@@ -1614,47 +1541,47 @@ function! s:DocxAttachmentNameAtLine(line_str) abort
     return trim(l:m[1])
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxOpenAttachment(name): mở file đính kèm theo tên. Tìm trong
+" s:OfficeOpenAttachment(name): mở file đính kèm theo tên. Tìm trong
 " word/embeddings/<name> trước, rồi word/media/<name>. Extract ra /tmp rồi
-" mở theo quy tắc s:DocxOpenExtractedFile (excel/docx -> tab vim,
+" mở theo quy tắc s:OfficeOpenExtractedFile (excel/docx -> tab vim,
 " csv/txt -> vim, còn lại -> app hệ thống).
 " ----------------------------------------------------------------------------
-function! s:DocxOpenAttachment(name) abort
+function! s:OfficeOpenAttachment(name) abort
     for l:dir in ['word/embeddings/', 'word/media/']
         let l:entry = l:dir . a:name
-        let l:result = s:DocxCmd('extractentry', l:entry)
+        let l:result = s:OfficeCmd('extractentry', l:entry)
         if !v:shell_error
             let l:path = get(l:result, 0, '')
             if !empty(l:path)
-                call s:DocxOpenExtractedFile(l:path)
+                call s:OfficeOpenExtractedFile(l:path)
                 return
             endif
         endif
     endfor
-    echoerr 'Attachment not found in package: ' . a:name . ' (đã upload chưa? thử :DocxListZip)'
+    echoerr 'Attachment not found in package: ' . a:name . ' (đã upload chưa? thử :OfficeListZip)'
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxOpenAtLine(line, seen): mở mọi media/đính kèm/OLE tại 1 dòng.
+" s:OfficeOpenAtLine(line, seen): mở mọi media/đính kèm/OLE tại 1 dòng.
 "   - line: số dòng buffer.
 "   - seen: Dict para_id đã xử lý (tránh mở trùng cùng paragraph khi nó
 "     trải nhiều dòng, vd table cell). Hàm tự cập nhật seen.
 " Trả về số file đã mở từ dòng này. KHÔNG echoerr khi dòng không có gì
 " (để dùng trong vòng lặp range mà không spam lỗi) — chỉ trả 0.
 " ----------------------------------------------------------------------------
-function! s:DocxOpenAtLine(line, seen) abort
+function! s:OfficeOpenAtLine(line, seen) abort
     " 1. Marker đính kèm "[📎 tên]" trên dòng này?
-    let l:attach = s:DocxAttachmentNameAtLine(getline(a:line))
+    let l:attach = s:OfficeAttachmentNameAtLine(getline(a:line))
     if !empty(l:attach)
-        call s:DocxOpenAttachment(l:attach)
+        call s:OfficeOpenAttachment(l:attach)
         return 1
     endif
     " 2. Media/OLE của paragraph chứa dòng này. Tránh trùng paragraph.
-    let l:pid = s:DocxParaIdAtLine(a:line)
+    let l:pid = s:OfficeParaIdAtLine(a:line)
     if empty(l:pid) || has_key(a:seen, l:pid)
         return 0
     endif
     let a:seen[l:pid] = 1
-    let l:result = s:DocxCmd('extract', l:pid)
+    let l:result = s:OfficeCmd('extract', l:pid)
     if v:shell_error
         " 'no extractable media' -> dòng không có gì để mở, bỏ qua im lặng.
         return 0
@@ -1664,7 +1591,7 @@ function! s:DocxOpenAtLine(line, seen) abort
         if empty(l:path)
             continue
         endif
-        call s:DocxOpenExtractedFile(l:path)
+        call s:OfficeOpenExtractedFile(l:path)
         let l:count += 1
     endfor
     return l:count
@@ -1672,7 +1599,7 @@ endfunction
 function! DocxOpenMedia() abort
     " Mở media/đính kèm/OLE tại dòng cursor hiện tại (Normal mode).
     let l:seen = {}
-    let l:n = s:DocxOpenAtLine(line('.'), l:seen)
+    let l:n = s:OfficeOpenAtLine(line('.'), l:seen)
     if l:n == 0 && !DocxFollowLink(1)
         echo 'No link/image/object/attachment on this line'
     endif
@@ -1703,7 +1630,7 @@ function! DocxOpenMediaRange(line1, line2) abort
                 execute 'buffer ' . l:home_buf
             endif
         endif
-        let l:total += s:DocxOpenAtLine(l:ln, l:seen)
+        let l:total += s:OfficeOpenAtLine(l:ln, l:seen)
         let l:ln += 1
     endwhile
     " Quay về buffer gốc khi xong (nếu lần mở cuối nhảy tab).
@@ -1717,11 +1644,11 @@ function! DocxOpenMediaRange(line1, line2) abort
     endif
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxOpenCmd(line1, line2, range): dispatcher cho :DocxOpen.
-"   - range == 0 (không có range, vd :DocxOpen): mở dòng cursor.
-"   - range > 0 (có range, vd :'<,'>DocxOpen hoặc :5,10DocxOpen): mở hàng loạt.
+" s:OfficeOpenCmd(line1, line2, range): dispatcher cho :OfficeOpen.
+"   - range == 0 (không có range, vd :OfficeOpen): mở dòng cursor.
+"   - range > 0 (có range, vd :'<,'>OfficeOpen hoặc :5,10DocxOpen): mở hàng loạt.
 " ----------------------------------------------------------------------------
-function! s:DocxOpenCmd(line1, line2, range) abort
+function! s:OfficeOpenCmd(line1, line2, range) abort
     if a:range == 0
         call DocxOpenMedia()
     else
@@ -1729,13 +1656,13 @@ function! s:DocxOpenCmd(line1, line2, range) abort
     endif
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxOpenTextSafe(path): mở 1 file text/code trong tab Vim mới với
+" s:OfficeOpenTextSafe(path): mở 1 file text/code trong tab Vim mới với
 " modeline TẮT. Lý do bảo mật: file đính kèm có thể không đáng tin và chứa
 " modeline (vd dòng "/* vim: set ... */") — Vim sẽ thực thi 1 số lệnh từ
 " modeline khi mở, là vector tấn công. Tắt 'modeline' global trong lúc đọc
 " (modeline xử lý lúc load file), rồi khôi phục; set thêm nomodeline cục bộ.
 " ----------------------------------------------------------------------------
-function! s:DocxOpenTextSafe(path) abort
+function! s:OfficeOpenTextSafe(path) abort
     let l:save_ml = &modeline
     set nomodeline
     try
@@ -1746,23 +1673,23 @@ function! s:DocxOpenTextSafe(path) abort
     endtry
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxOpenExtractedFile(path): mở 1 file đã extract ra /tmp theo quy tắc:
+" s:OfficeOpenExtractedFile(path): mở 1 file đã extract ra /tmp theo quy tắc:
 "   - File Excel + có Excel plugin -> mở trong 1 tab Vim khác.
-"   - Ảnh + g:docx_image_open_mode == 'term' -> thử render inline terminal.
+"   - Ảnh + g:office_image_open_mode == 'term' -> thử render inline terminal.
 "   - Còn lại (mặc định) -> mở bằng app mặc định của hệ thống.
-" Dùng chung cho DocxOpenMedia (gx / :DocxOpen) và DocxOpenFile.
+" Dùng chung cho DocxOpenMedia (gx / :OfficeOpen) và DocxOpenFile.
 " ----------------------------------------------------------------------------
-function! s:DocxOpenExtractedFile(path) abort
+function! s:OfficeOpenExtractedFile(path) abort
     let l:fname = fnamemodify(a:path, ':t')
     " Excel -> tab Vim khác (nếu Excel plugin có sẵn).
-    if s:DocxHasXlsxPlugin() && s:DocxIsExcelFile(a:path)
+    if s:OfficeHasXlsxPlugin() && s:OfficeIsExcelFile(a:path)
         execute '$tabnew ' . fnameescape(a:path)
         echo 'Opened in Vim tab: ' . l:fname . ' (' . a:path . ')'
         return
     endif
     " DOCX -> tab Vim khác. Plugin này tự render qua autocmd BufReadCmd
     " *.docx, nên mở file .docx trong tab mới sẽ hiển thị như 1 doc editable.
-    if s:DocxIsDocxFile(a:path)
+    if s:OfficeIsDocxFile(a:path)
                 \ || (a:path =~? '\.pptx$' && exists('g:loaded_pptxPlugin'))
         execute '$tabnew ' . fnameescape(a:path)
         echo 'Opened in Vim tab (DOCX): ' . l:fname . ' (' . a:path . ')'
@@ -1770,19 +1697,19 @@ function! s:DocxOpenExtractedFile(path) abort
     endif
     " File text/code -> mở thẳng bằng Vim trong tab mới. RISK: file đính kèm
     " có thể không đáng tin và chứa modeline độc (vd 'vim: set ...') thực thi
-    " lệnh khi mở. Tắt modeline khi đọc để chặn (s:DocxOpenTextSafe).
-    if s:DocxIsVimTextFile(a:path)
-        call s:DocxOpenTextSafe(a:path)
+    " lệnh khi mở. Tắt modeline khi đọc để chặn (s:OfficeOpenTextSafe).
+    if s:OfficeIsVimTextFile(a:path)
+        call s:OfficeOpenTextSafe(a:path)
         echo 'Opened in Vim tab: ' . l:fname . ' (' . a:path . ')'
         return
     endif
     " Ảnh + chế độ 'term' (opt-in) -> thử inline terminal render.
-    if s:DocxIsImageFile(a:path) && g:docx_image_open_mode ==# 'term'
-        if s:DocxRenderImageInTerm(a:path)
+    if s:OfficeIsImageFile(a:path) && g:office_image_open_mode ==# 'term'
+        if s:OfficeRenderImageInTerm(a:path)
             echo l:fname . ' (' . a:path . ')'
             return
         endif
-        echoerr 'Terminal inline image failed. Set g:docx_image_open_mode = "os" to use the system viewer.'
+        echoerr 'Terminal inline image failed. Set g:office_image_open_mode = "os" to use the system viewer.'
         return
     endif
     " Mặc định (PDF, DOC, RTF, ODT, âm thanh, video, nén, ảnh...): mở bằng
@@ -1794,7 +1721,7 @@ function! s:DocxOpenExtractedFile(path) abort
         echo 'Not opened: ' . a:path
         return
     endif
-    let l:opener = s:DocxSystemOpenCmd()
+    let l:opener = s:OfficeSystemOpenCmd()
     if has('win32') || has('win64')
         silent! call system(l:opener . ' ' . shellescape(a:path))
     else
@@ -1811,13 +1738,13 @@ function! DocxListZip() abort
         echoerr 'This buffer is not a DOCX file'
         return
     endif
-    let l:result = s:DocxCmd('listzip')
+    let l:result = s:OfficeCmd('listzip')
     if v:shell_error
         echoerr join(l:result, "\n")
         return
     endif
     " Cache danh sách entry path (không kèm size) cho completion của
-    " :DocxOpenFile.
+    " :OfficeOpenFile.
     let b:docx_zip_entries = []
     let l:display = []
     for l:line in l:result
@@ -1839,8 +1766,8 @@ function! DocxListZip() abort
     resize 12
 endfunction
 " ----------------------------------------------------------------------------
-" DocxOpenFileComplete(): Tab completion cho :DocxOpenFile, dùng cache
-" b:docx_zip_entries (set bởi :DocxListZip). Nếu chưa từng gọi DocxListZip,
+" DocxOpenFileComplete(): Tab completion cho :OfficeOpenFile, dùng cache
+" b:docx_zip_entries (set bởi :OfficeListZip). Nếu chưa từng gọi DocxListZip,
 " tự động gọi binary 1 lần để build cache.
 " ----------------------------------------------------------------------------
 function! DocxOpenFileComplete(A, L, P) abort
@@ -1848,7 +1775,7 @@ function! DocxOpenFileComplete(A, L, P) abort
         if !exists('b:docx_file')
             return []
         endif
-        let l:result = s:DocxCmd('listzip')
+        let l:result = s:OfficeCmd('listzip')
         if v:shell_error
             return []
         endif
@@ -1874,10 +1801,10 @@ function! DocxOpenFile(entry_name) abort
     endif
     let l:entry = trim(a:entry_name)
     if empty(l:entry)
-        echoerr 'Usage: :DocxOpenFile <entry-path-in-zip>'
+        echoerr 'Usage: :OfficeOpenFile <entry-path-in-zip>'
         return
     endif
-    let l:result = s:DocxCmd('extractentry', l:entry)
+    let l:result = s:OfficeCmd('extractentry', l:entry)
     if v:shell_error
         echoerr join(l:result, "\n")
         return
@@ -1887,13 +1814,13 @@ function! DocxOpenFile(entry_name) abort
         echoerr 'Extract produced no output'
         return
     endif
-    call s:DocxOpenExtractedFile(l:path)
+    call s:OfficeOpenExtractedFile(l:path)
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxUploadAcceptPattern(): regex (very magic-free) khớp các extension
+" s:OfficeUploadAcceptPattern(): regex (very magic-free) khớp các extension
 " file được chấp nhận upload. Dùng chung cho completion + lọc batch glob.
 " ----------------------------------------------------------------------------
-function! s:DocxUploadAcceptPattern() abort
+function! s:OfficeUploadAcceptPattern() abort
     return '\.\(' .
                 \ 'png\|jpg\|jpeg\|gif\|bmp\|webp\|tif\|tiff\|svg\|' .
                 \ 'xlsx\|xlsm\|xls\|ods\|csv\|tsv\|' .
@@ -1910,10 +1837,10 @@ function! s:DocxUploadAcceptPattern() abort
 endfunction
 " ----------------------------------------------------------------------------
 " DocxUpload(src_path): thêm file từ hệ thống vào package DOCX. Hỗ trợ:
-"   - 1 file:     :DocxUpload ~/anh.png
-"   - wildcard:   :DocxUpload ~/folder/*        (mọi file accept trong folder)
-"   - thư mục:    :DocxUpload ~/folder           (tự coi như folder/*)
-"   - glob khác:  :DocxUpload ~/folder/*.png     (chỉ png)
+"   - 1 file:     :OfficeUpload ~/anh.png
+"   - wildcard:   :OfficeUpload ~/folder/*        (mọi file accept trong folder)
+"   - thư mục:    :OfficeUpload ~/folder           (tự coi như folder/*)
+"   - glob khác:  :OfficeUpload ~/folder/*.png     (chỉ png)
 " Khi nhiều file -> upload lần lượt, bỏ qua file không accept, báo tổng kết.
 " ----------------------------------------------------------------------------
 function! DocxUpload(src_path) abort
@@ -1923,7 +1850,7 @@ function! DocxUpload(src_path) abort
     endif
     let l:raw = trim(a:src_path)
     if empty(l:raw)
-        echoerr 'Usage: :DocxUpload <path | glob | folder>'
+        echoerr 'Usage: :OfficeUpload <path | glob | folder>'
         return
     endif
     " Chỉ mở rộng ~ ở đầu path (home dir), KHÔNG để expand() tự glob
@@ -1957,7 +1884,7 @@ function! DocxUpload(src_path) abort
         return
     endif
 
-    let l:pat = s:DocxUploadAcceptPattern()
+    let l:pat = s:OfficeUploadAcceptPattern()
     " Lọc trước: chỉ giữ file (không phải dir, readable). Phân loại accept
     " để báo cáo; nhưng việc kiểm extension hỗ trợ để binary quyết (uploadmany
     " tự SKIP). Ở đây ta vẫn lọc readable + bỏ thư mục.
@@ -1987,7 +1914,7 @@ function! DocxUpload(src_path) abort
     " 1 file -> dùng 'upload' đơn (báo gọn). Nhiều file -> 'uploadmany' để
     " chỉ mở+ghi lại zip MỘT lần (nhanh hơn nhiều với hàng trăm ảnh).
     if len(l:files) == 1
-        let l:result = s:DocxCmd('upload', l:files[0])
+        let l:result = s:OfficeCmd('upload', l:files[0])
         unlet! b:docx_zip_entries
         if v:shell_error
             echoerr join(l:result, "\n")
@@ -2000,7 +1927,7 @@ function! DocxUpload(src_path) abort
     " Ghi danh sách path ra file tạm, gọi uploadmany.
     let l:tmp = tempname()
     call writefile(l:files, l:tmp)
-    let l:result = s:DocxCmd('uploadmany', l:tmp)
+    let l:result = s:OfficeCmd('uploadmany', l:tmp)
     call delete(l:tmp)
     unlet! b:docx_zip_entries
     if v:shell_error
@@ -2038,23 +1965,23 @@ function! DocxUpload(src_path) abort
     endif
 endfunction
 " ----------------------------------------------------------------------------
-" DocxUploadComplete(): completion cho :DocxUpload — gợi ý file hệ thống
+" DocxUploadComplete(): completion cho :OfficeUpload — gợi ý file hệ thống
 " (lọc chỉ hiện file accept + thư mục để duyệt sâu hơn).
 " ----------------------------------------------------------------------------
 function! DocxUploadComplete(A, L, P) abort
     let l:candidates = getcompletion(a:A, 'file')
-    let l:pat = s:DocxUploadAcceptPattern()
+    let l:pat = s:OfficeUploadAcceptPattern()
     return filter(l:candidates, 'isdirectory(v:val) || v:val =~? l:pat')
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxPackageFiles(): trả về list mọi file trong word/media/ và
-" word/embeddings/ (chỉ basename). Dùng cho completion :DocxInsertFile.
+" s:OfficePackageFiles(): trả về list mọi file trong word/media/ và
+" word/embeddings/ (chỉ basename). Dùng cho completion :OfficeInsertFile.
 " ----------------------------------------------------------------------------
-function! s:DocxPackageFiles() abort
+function! s:OfficePackageFiles() abort
     if !exists('b:docx_file')
         return []
     endif
-    let l:result = s:DocxCmd('listzip')
+    let l:result = s:OfficeCmd('listzip')
     if v:shell_error
         return []
     endif
@@ -2072,42 +1999,42 @@ function! s:DocxPackageFiles() abort
     return l:files
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxIsImageName(name): true nếu tên file là ảnh (theo extension).
+" s:OfficeIsImageName(name): true nếu tên file là ảnh (theo extension).
 " ----------------------------------------------------------------------------
-function! s:DocxIsImageName(name) abort
+function! s:OfficeIsImageName(name) abort
     return a:name =~? '\.\(png\|jpg\|jpeg\|gif\|bmp\|webp\|tif\|tiff\)$'
 endfunction
 " ----------------------------------------------------------------------------
-" DocxInsertFileComplete(): completion cho :DocxInsertFile — gợi ý tên
+" DocxInsertFileComplete(): completion cho :OfficeInsertFile — gợi ý tên
 " file có sẵn trong word/media/ + word/embeddings/.
 " ----------------------------------------------------------------------------
 function! DocxInsertFileComplete(A, L, P) abort
-    return filter(s:DocxPackageFiles(), 'v:val =~? a:A')
+    return filter(s:OfficePackageFiles(), 'v:val =~? a:A')
 endfunction
 " ----------------------------------------------------------------------------
 " DocxInsertFile(args): chèn 1 file đính kèm (CÓ SẴN trong package) vào
-" paragraph tại cursor. Cú pháp: :DocxInsertFile <tên_file> [width_cm]
+" paragraph tại cursor. Cú pháp: :OfficeInsertFile <tên_file> [width_cm]
 "   - Nếu là ẢNH: chèn inline image thật (width_cm = chiều rộng cm, mặc
 "     định 10; chiều cao tự co theo tỉ lệ).
 "   - Nếu là FILE KHÁC (pdf/docx/excel/zip/...): chèn marker "[📎 tên]"
-"     vào doc (an toàn, không đụng OLE). gx/:DocxOpen trên dòng đó để mở.
+"     vào doc (an toàn, không đụng OLE). gx/:OfficeOpen trên dòng đó để mở.
 " ----------------------------------------------------------------------------
 function! DocxInsertFile(args) abort
-    if !s:DocxFlush()
+    if !s:OfficeFlush()
         return
     endif
     if !exists('b:docx_file')
         echoerr 'This buffer is not a DOCX file'
         return
     endif
-    let l:pid = s:DocxParaIdAtCursor()
+    let l:pid = s:OfficeParaIdAtCursor()
     if empty(l:pid)
         echoerr 'Cursor not on a paragraph (di chuyển con trỏ tới đoạn muốn chèn)'
         return
     endif
     let l:parts = split(trim(a:args))
     if empty(l:parts)
-        echoerr 'Usage: :DocxInsertFile <file-name> [width_cm (chỉ cho ảnh)]'
+        echoerr 'Usage: :OfficeInsertFile <file-name> [width_cm (chỉ cho ảnh)]'
         return
     endif
     " Phần tử cuối nếu là số -> width (chỉ dùng khi là ảnh). Còn lại ghép
@@ -2120,37 +2047,37 @@ function! DocxInsertFile(args) abort
     else
         let l:name = join(l:parts, ' ')
     endif
-    if s:DocxIsImageName(l:name)
+    if s:OfficeIsImageName(l:name)
         " Ảnh -> chèn inline image thật.
-        let l:result = s:DocxCmd('insertimage', l:pid, l:name, l:width)
+        let l:result = s:OfficeCmd('insertimage', l:pid, l:name, l:width)
         if v:shell_error
             echoerr join(l:result, "\n")
             return
         endif
-        call s:DocxLoadIntoBuffer(l:result)
+        call s:OfficeLoadIntoBuffer(l:result)
         set nomodified
         echo 'Inserted image ' . l:name . ' (' . l:width . 'cm) into ' . l:pid
     else
         " File khác -> chèn marker đính kèm (an toàn).
-        let l:result = s:DocxCmd('insertfile', l:pid, l:name)
+        let l:result = s:OfficeCmd('insertfile', l:pid, l:name)
         if v:shell_error
             echoerr join(l:result, "\n")
             return
         endif
-        call s:DocxLoadIntoBuffer(l:result)
+        call s:OfficeLoadIntoBuffer(l:result)
         set nomodified
         echo 'Inserted attachment marker [📎 ' . l:name . '] into ' . l:pid . ' (dùng gx để mở)'
     endif
 endfunction
 " ----------------------------------------------------------------------------
-" s:DocxEmbeddableOOXML(): list file docx/xlsx/xlsm trong word/embeddings/
-" (basename) — nguồn cho :DocxInsertOLE.
+" s:OfficeEmbeddableOOXML(): list file docx/xlsx/xlsm trong word/embeddings/
+" (basename) — nguồn cho :OfficeInsertOLE.
 " ----------------------------------------------------------------------------
-function! s:DocxEmbeddableOOXML() abort
+function! s:OfficeEmbeddableOOXML() abort
     if !exists('b:docx_file')
         return []
     endif
-    let l:result = s:DocxCmd('listzip')
+    let l:result = s:OfficeCmd('listzip')
     if v:shell_error
         return []
     endif
@@ -2164,51 +2091,51 @@ function! s:DocxEmbeddableOOXML() abort
     return l:files
 endfunction
 function! DocxInsertOLEComplete(A, L, P) abort
-    return filter(s:DocxEmbeddableOOXML(), 'v:val =~? a:A')
+    return filter(s:OfficeEmbeddableOOXML(), 'v:val =~? a:A')
 endfunction
 " ----------------------------------------------------------------------------
 " DocxInsertOLE(name): chèn OLE embedded object (docx/xlsx/xlsm CÓ SẴN
 " trong word/embeddings/) vào paragraph tại cursor, hiển thị dạng icon.
-" Mở được bằng double-click trong Word thật. Cú pháp: :DocxInsertOLE <tên>
+" Mở được bằng double-click trong Word thật. Cú pháp: :OfficeInsertOLE <tên>
 " ----------------------------------------------------------------------------
 function! DocxInsertOLE(name) abort
-    if !s:DocxFlush()
+    if !s:OfficeFlush()
         return
     endif
     if !exists('b:docx_file')
         echoerr 'This buffer is not a DOCX file'
         return
     endif
-    let l:pid = s:DocxParaIdAtCursor()
+    let l:pid = s:OfficeParaIdAtCursor()
     if empty(l:pid)
         echoerr 'Cursor not on a paragraph'
         return
     endif
     let l:nm = trim(a:name)
     if empty(l:nm)
-        echoerr 'Usage: :DocxInsertOLE <docx-or-xlsx-name>'
+        echoerr 'Usage: :OfficeInsertOLE <docx-or-xlsx-name>'
         return
     endif
     if l:nm !~? '\.\(docx\|xlsx\|xlsm\)$'
         echoerr 'OLE embed chỉ hỗ trợ docx/xlsx/xlsm'
         return
     endif
-    let l:result = s:DocxCmd('insertole', l:pid, l:nm)
+    let l:result = s:OfficeCmd('insertole', l:pid, l:nm)
     if v:shell_error
         echoerr join(l:result, "\n")
         return
     endif
-    call s:DocxLoadIntoBuffer(l:result)
+    call s:OfficeLoadIntoBuffer(l:result)
     set nomodified
     echo 'Inserted OLE object ' . l:nm . ' into ' . l:pid
 endfunction
 " ----------------------------------------------------------------------------
 " DocxReplaceImage(args): thay 1 ảnh trong word/media/ bằng ảnh mới từ disk.
-" Cú pháp: :DocxReplaceImage <tên_ảnh_đích> <đường_dẫn_ảnh_mới>
+" Cú pháp: :OfficeReplaceImage <tên_ảnh_đích> <đường_dẫn_ảnh_mới>
 " GHI ĐÈ bytes, giữ tên + document.xml -> an toàn, ảnh mới hiển thị ngay.
 " ----------------------------------------------------------------------------
 function! DocxReplaceImage(args) abort
-    if !s:DocxFlush()
+    if !s:OfficeFlush()
         return
     endif
     if !exists('b:docx_file')
@@ -2217,7 +2144,7 @@ function! DocxReplaceImage(args) abort
     endif
     let l:parts = split(trim(a:args))
     if len(l:parts) < 2
-        echoerr 'Usage: :DocxReplaceImage <target-image-name> <new-image-path>'
+        echoerr 'Usage: :OfficeReplaceImage <target-image-name> <new-image-path>'
         return
     endif
     " Phần tử ĐẦU = tên ảnh đích trong media; PHẦN CÒN LẠI = đường dẫn ảnh
@@ -2228,28 +2155,28 @@ function! DocxReplaceImage(args) abort
         echoerr 'New image not found or not readable: ' . l:src
         return
     endif
-    let l:result = s:DocxCmd('replaceimage', l:target, l:src)
+    let l:result = s:OfficeCmd('replaceimage', l:target, l:src)
     if v:shell_error
         echoerr join(l:result, "\n")
         return
     endif
-    call s:DocxLoadIntoBuffer(l:result)
+    call s:OfficeLoadIntoBuffer(l:result)
     set nomodified
     echo 'Replaced image ' . l:target . ' with ' . fnamemodify(l:src, ':t')
 endfunction
 function! DocxReplaceImageComplete(A, L, P) abort
     " Completion phần đầu: gợi ý ảnh trong media. (Phần path thứ 2 user tự gõ.)
-    return filter(s:DocxPackageFiles(), 'v:val =~? a:A')
+    return filter(s:OfficePackageFiles(), 'v:val =~? a:A')
 endfunction
 " ----------------------------------------------------------------------------
 " DocxResizeImage(args): chỉnh kích thước ảnh inline tại paragraph cursor.
 " Cú pháp:
-"   :DocxResizeImage fit          -> to ngang vùng nội dung trang
-"   :DocxResizeImage width 12     -> rộng 12cm, cao tự co theo tỉ lệ
-"   :DocxResizeImage height 8     -> cao 8cm, rộng tự co theo tỉ lệ
+"   :OfficeResizeImage fit          -> to ngang vùng nội dung trang
+"   :OfficeResizeImage width 12     -> rộng 12cm, cao tự co theo tỉ lệ
+"   :OfficeResizeImage height 8     -> cao 8cm, rộng tự co theo tỉ lệ
 " ----------------------------------------------------------------------------
 function! DocxResizeImage(args, ...) abort
-    if !s:DocxFlush()
+    if !s:OfficeFlush()
         return
     endif
     if !exists('b:docx_file')
@@ -2267,7 +2194,7 @@ function! DocxResizeImage(args, ...) abort
         let l:hi = a:1 <= a:2 ? a:2 : a:1
         let l:ln = l:lo
         while l:ln <= l:hi
-            let l:pid = s:DocxParaIdAtLine(l:ln)
+            let l:pid = s:OfficeParaIdAtLine(l:ln)
             if !empty(l:pid) && !has_key(l:seen, l:pid)
                 let l:seen[l:pid] = 1
                 call add(l:pids, l:pid)
@@ -2275,7 +2202,7 @@ function! DocxResizeImage(args, ...) abort
             let l:ln += 1
         endwhile
     else
-        let l:pid = s:DocxParaIdAtCursor()
+        let l:pid = s:OfficeParaIdAtCursor()
         if !empty(l:pid)
             call add(l:pids, l:pid)
         endif
@@ -2287,7 +2214,7 @@ function! DocxResizeImage(args, ...) abort
 
     let l:parts = split(trim(a:args))
     if empty(l:parts)
-        echoerr 'Usage: :DocxResizeImage fit | width <cm> | height <cm>'
+        echoerr 'Usage: :OfficeResizeImage fit | width <cm> | height <cm>'
         return
     endif
     let l:mode = tolower(l:parts[0])
@@ -2298,19 +2225,19 @@ function! DocxResizeImage(args, ...) abort
     let l:value = ''
     if l:mode !=# 'fit'
         if len(l:parts) < 2
-            echoerr 'Mode "' . l:mode . '" cần giá trị cm. Vd: :DocxResizeImage ' . l:mode . ' 12'
+            echoerr 'Mode "' . l:mode . '" cần giá trị cm. Vd: :OfficeResizeImage ' . l:mode . ' 12'
             return
         endif
         let l:value = l:parts[1]
     endif
     " Truyền danh sách para_id phân tách bằng dấu phẩy (binary resize tất cả
     " ảnh inline trong mọi paragraph đó).
-    let l:result = s:DocxCmd('resizeimage', join(l:pids, ','), l:mode, l:value)
+    let l:result = s:OfficeCmd('resizeimage', join(l:pids, ','), l:mode, l:value)
     if v:shell_error
         echoerr join(l:result, "\n")
         return
     endif
-    call s:DocxLoadIntoBuffer(l:result)
+    call s:OfficeLoadIntoBuffer(l:result)
     set nomodified
     let l:scope = len(l:pids) > 1 ? (len(l:pids) . ' đoạn') : l:pids[0]
     if l:mode ==# 'fit'
@@ -2331,7 +2258,7 @@ endfunction
 " ----------------------------------------------------------------------------
 " DocxDeleteFile(entry): xóa 1 file trong package — CHỈ file chưa được đính
 " kèm/tham chiếu. Binary sẽ từ chối nếu file đang được dùng (an toàn).
-" Cú pháp: :DocxDeleteFile <tên_file_hoặc_entry>
+" Cú pháp: :OfficeDeleteFile <tên_file_hoặc_entry>
 " ----------------------------------------------------------------------------
 function! DocxDeleteFile(entry) abort
     if !exists('b:docx_file')
@@ -2340,7 +2267,7 @@ function! DocxDeleteFile(entry) abort
     endif
     let l:e = trim(a:entry)
     if empty(l:e)
-        echoerr 'Usage: :DocxDeleteFile <file-name-or-entry>'
+        echoerr 'Usage: :OfficeDeleteFile <file-name-or-entry>'
         return
     endif
     " Xác nhận trước khi xóa (thao tác ghi đè file gốc).
@@ -2348,26 +2275,26 @@ function! DocxDeleteFile(entry) abort
         echo 'Đã hủy.'
         return
     endif
-    if !s:DocxFlush()
+    if !s:OfficeFlush()
         return
     endif
-    let l:result = s:DocxCmd('deletefile', l:e)
+    let l:result = s:OfficeCmd('deletefile', l:e)
     if v:shell_error
         echoerr join(l:result, "\n")
         return
     endif
     unlet! b:docx_zip_entries
-    call s:DocxLoadIntoBuffer(l:result)
+    call s:OfficeLoadIntoBuffer(l:result)
     set nomodified
     echo 'Đã xóa: ' . l:e
 endfunction
 function! DocxDeleteFileComplete(A, L, P) abort
-    return filter(s:DocxPackageFiles(), 'v:val =~? a:A')
+    return filter(s:OfficePackageFiles(), 'v:val =~? a:A')
 endfunction
 " ----------------------------------------------------------------------------
 " LIST OPERATIONS
 " ----------------------------------------------------------------------------
-function! s:DocxListInfoAtLine(line) abort
+function! s:OfficeListInfoAtLine(line) abort
     if !exists('b:docx_list_info')
         return [0, 0]
     endif
@@ -2378,7 +2305,7 @@ function! s:DocxListInfoAtLine(line) abort
     endfor
     return [0, 0]
 endfunction
-function! s:DocxIsLineEmpty(line) abort
+function! s:OfficeIsLineEmpty(line) abort
     let l:text = getline(a:line)
     let l:stripped = substitute(l:text, '^\s*', '', '')
     let l:stripped = substitute(l:stripped, '^[├┊]\s*', '', '')
@@ -2391,31 +2318,31 @@ endfunction
 " DocxListAdd(): chèn 1 dòng list mới ngay SAU paragraph tại cursor.
 " ----------------------------------------------------------------------------
 function! DocxListAdd() abort
-    call s:DocxListAddImpl('after')
+    call s:OfficeListAddImpl('after')
 endfunction
 " ----------------------------------------------------------------------------
 " DocxListAddBefore(): chèn paragraph mới NGAY TRƯỚC paragraph tại cursor.
 " Dùng cho mapping `O` (Shift-O).
 " ----------------------------------------------------------------------------
 function! DocxListAddBefore() abort
-    call s:DocxListAddImpl('before')
+    call s:OfficeListAddImpl('before')
 endfunction
-function! s:DocxListAddImpl(position) abort
-    if !s:DocxFlush()
+function! s:OfficeListAddImpl(position) abort
+    if !s:OfficeFlush()
         return
     endif
-    let l:pid = s:DocxParaIdAtCursor()
+    let l:pid = s:OfficeParaIdAtCursor()
     if empty(l:pid)
         echoerr 'Cursor not on a paragraph'
         return
     endif
     let l:current_line = line('.')
-    let l:result = s:DocxCmd('listadd', l:pid, a:position)
+    let l:result = s:OfficeCmd('listadd', l:pid, a:position)
     if v:shell_error
         echoerr join(l:result, "\n")
         return
     endif
-    call s:DocxLoadIntoBuffer(l:result)
+    call s:OfficeLoadIntoBuffer(l:result)
     set nomodified
     " Cursor vị trí dòng mới:
     " - after  -> dòng kế tiếp (current+1)
@@ -2446,7 +2373,7 @@ endfunction
 " DocxListDel(): xoá paragraph tại cursor + reload buffer.
 " ----------------------------------------------------------------------------
 " Paragraph của ô dưới con trỏ (bảng lồng: dòng thuộc đúng ô đang đứng).
-function! s:DocxCellParaAtCursor() abort
+function! s:OfficeCellParaAtCursor() abort
     if getline('.') !~# '^│'
         return ''
     endif
@@ -2456,14 +2383,14 @@ function! s:DocxCellParaAtCursor() abort
             return l:c[4]
         endif
     endfor
-    return s:DocxParaIdAtCursor()
+    return s:OfficeParaIdAtCursor()
 endfunction
-" :DocxRowAdd [above|below]  /  :DocxRowDel   (ghi file ngay)
-function! s:DocxRow(mode, ...) abort
-    if !exists('b:docx_file') || !s:DocxFlush()
+" :OfficeRowAdd [above|below]  /  :OfficeRowDel   (ghi file ngay)
+function! s:OfficeRow(mode, ...) abort
+    if !exists('b:docx_file') || !s:OfficeFlush()
         return
     endif
-    let l:pid = s:DocxCellParaAtCursor()
+    let l:pid = s:OfficeCellParaAtCursor()
     if empty(l:pid)
         echoerr 'Put the cursor inside a table row'
         return
@@ -2471,48 +2398,48 @@ function! s:DocxRow(mode, ...) abort
     if a:mode ==# 'rowdel' && confirm('Delete this table row and write the file?', "&Yes\n&No", 2) != 1
         return
     endif
-    let l:result = call('s:DocxCmd', [a:mode, l:pid] + a:000)
+    let l:result = call('s:OfficeCmd', [a:mode, l:pid] + a:000)
     if v:shell_error
         echoerr join(l:result, "\n")
         return
     endif
-    if s:DocxLoadIntoBuffer(l:result)
+    if s:OfficeLoadIntoBuffer(l:result)
         set nomodified
         echo a:mode ==# 'rowadd' ? 'Row added' : 'Row deleted'
-        call s:DocxWarnTracking()
+        call s:OfficeWarnTracking()
     endif
 endfunction
 function! DocxRowAdd(where) abort
-    call s:DocxRow('rowadd', a:where ==# 'above' ? 'above' : 'below')
+    call s:OfficeRow('rowadd', a:where ==# 'above' ? 'above' : 'below')
 endfunction
 function! DocxRowDel() abort
-    call s:DocxRow('rowdel')
+    call s:OfficeRow('rowdel')
 endfunction
 function! DocxRowComplete(A, L, P) abort
     return filter(['above', 'below'], 'v:val =~? "^" . a:A')
 endfunction
 function! DocxListDel() abort
-    if !s:DocxFlush()
+    if !s:OfficeFlush()
         return
     endif
-    let l:pid = s:DocxParaIdAtCursor()
+    let l:pid = s:OfficeParaIdAtCursor()
     if empty(l:pid)
         echoerr 'Cursor not on a paragraph'
         return
     endif
-    let l:result = s:DocxCmd('listdel', l:pid)
+    let l:result = s:OfficeCmd('listdel', l:pid)
     if v:shell_error
         echoerr join(l:result, "\n")
         return
     endif
-    call s:DocxLoadIntoBuffer(l:result)
+    call s:OfficeLoadIntoBuffer(l:result)
     set nomodified
 endfunction
 " ----------------------------------------------------------------------------
 " DocxSmartTab(delta, line1, line2): Tab/Shift-Tab logic thông minh.
 " ----------------------------------------------------------------------------
 function! DocxSmartTab(delta, line1, line2) abort
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     if empty(l:ids)
         return
     endif
@@ -2535,10 +2462,10 @@ function! DocxSmartTab(delta, line1, line2) abort
         endif
     endfor
     if !empty(l:nonlist_ids)
-        call s:DocxRunStyleCmd('indent', l:nonlist_ids, a:delta)
+        call s:OfficeRunStyleCmd('indent', l:nonlist_ids, a:delta)
     endif
     if !empty(l:list_ids)
-        call s:DocxRunStyleCmd('ilvl', l:list_ids, a:delta)
+        call s:OfficeRunStyleCmd('ilvl', l:list_ids, a:delta)
     endif
     echo 'Tab applied: list=' . len(l:list_ids) . ' non-list=' . len(l:nonlist_ids)
 endfunction
@@ -2546,26 +2473,26 @@ endfunction
 " DocxListSmartEnter(): logic Enter trong list item.
 " ----------------------------------------------------------------------------
 function! DocxListSmartEnter() abort
-    if !s:DocxFlush()
+    if !s:OfficeFlush()
         return
     endif
     let l:line = line('.')
-    let [l:is_list, l:ilvl] = s:DocxListInfoAtLine(l:line)
+    let [l:is_list, l:ilvl] = s:OfficeListInfoAtLine(l:line)
     if !l:is_list
         call DocxListAdd()
         return
     endif
-    if s:DocxIsLineEmpty(l:line)
-        let l:pid = s:DocxParaIdAtCursor()
+    if s:OfficeIsLineEmpty(l:line)
+        let l:pid = s:OfficeParaIdAtCursor()
         if l:ilvl > 0
-            call s:DocxRunStyleCmd('ilvl', [l:pid], '-1')
+            call s:OfficeRunStyleCmd('ilvl', [l:pid], '-1')
         else
-            let l:result = s:DocxCmd('listexit', l:pid)
+            let l:result = s:OfficeCmd('listexit', l:pid)
             if v:shell_error
                 echoerr join(l:result, "\n")
                 return
             endif
-            call s:DocxLoadIntoBuffer(l:result)
+            call s:OfficeLoadIntoBuffer(l:result)
             set nomodified
         endif
         call cursor(l:line, 1)
@@ -2578,7 +2505,7 @@ endfunction
 " DocxDebug(line1, line2): debug helper.
 " ----------------------------------------------------------------------------
 function! DocxDebug(line1, line2) abort
-    echo '--- DocxDebug ---'
+    echo '--- OfficeDebug ---'
     echo 'line1=' . a:line1 . ' line2=' . a:line2
     echo "mark '< : " . string(getpos("'<"))
     echo "mark '> : " . string(getpos("'>"))
@@ -2589,48 +2516,43 @@ function! DocxDebug(line1, line2) abort
     else
         echo 'paramap: NOT SET (buffer not loaded?)'
     endif
-    let l:ids = s:DocxResolveTargetParas(a:line1, a:line2)
+    let l:ids = s:OfficeResolveTargetParas(a:line1, a:line2)
     echo 'resolved paragraphs: ' . string(l:ids)
 endfunction
 " ============================================================================
 " USER-FACING
 " ============================================================================
-command! DocxBuild call DocxBuild()
-command! DocxSave call DocxSave()
-command! -range DocxBold call DocxBold(<line1>, <line2>)
-command! -range DocxItalic call DocxItalic(<line1>, <line2>)
-command! -range DocxUnderline call DocxUnderline(<line1>, <line2>)
-command! -range DocxStrike call DocxStrike(<line1>, <line2>)
-command! -range DocxSuper call DocxSuper(<line1>, <line2>)
-command! -range DocxSub call DocxSub(<line1>, <line2>)
-command! -range -nargs=1 DocxSize call DocxSize(<q-args>, <line1>, <line2>)
-command! -range -nargs=1 -complete=customlist,DocxColorComplete DocxColor
+command! -range OfficeUnderline call DocxUnderline(<line1>, <line2>)
+command! -range OfficeStrike call DocxStrike(<line1>, <line2>)
+command! -range OfficeSuper call DocxSuper(<line1>, <line2>)
+command! -range OfficeSub call DocxSub(<line1>, <line2>)
+command! -range -nargs=1 OfficeSize call DocxSize(<q-args>, <line1>, <line2>)
+command! -range -nargs=1 -complete=customlist,DocxColorComplete OfficeColor
             \ call DocxColor(<q-args>, <line1>, <line2>)
-command! -range -nargs=1 -complete=customlist,DocxHighlightComplete DocxHighlight
+command! -range -nargs=1 -complete=customlist,DocxHighlightComplete OfficeHighlight
             \ call DocxHighlight(<q-args>, <line1>, <line2>)
-command! -range -nargs=1 -complete=customlist,DocxFontComplete DocxFont
+command! -range -nargs=1 -complete=customlist,DocxFontComplete OfficeFont
             \ call DocxFont(<q-args>, <line1>, <line2>)
-command! -range -nargs=1 -complete=customlist,DocxAlignComplete DocxAlign
+command! -range -nargs=1 -complete=customlist,DocxAlignComplete OfficeAlign
             \ call DocxAlign(<q-args>, <line1>, <line2>)
-command! -range -nargs=1 DocxIndent call DocxIndent(<q-args>, <line1>, <line2>)
-command! -bar -nargs=? -complete=customlist,DocxPartComplete DocxHeader call DocxHeader(<q-args>)
-command! -bar -nargs=1 -complete=customlist,DocxChangesComplete DocxChanges call DocxChanges(<q-args>)
-command! -bar -nargs=? DocxUpdateFields call DocxUpdateFields(<q-args>)
-command! -nargs=? -complete=customlist,DocxRowComplete DocxRowAdd call DocxRowAdd(<q-args>)
-command! DocxRowDel call DocxRowDel()
-command! DocxListAdd call DocxListAdd()
-command! DocxListAddBefore call DocxListAddBefore()
-command! DocxListDel call DocxListDel()
-command! DocxListEnter call DocxListSmartEnter()
-command! -range DocxOpen call <SID>DocxOpenCmd(<line1>, <line2>, <range>)
-command! DocxInfo call DocxHoverInfo()
-command! DocxListZip call DocxListZip()
-command! -range -nargs=1 -complete=customlist,DocxOpenFileComplete DocxOpenFile call DocxOpenFile(<q-args>)
-command! -range -nargs=+ -complete=customlist,DocxUploadComplete DocxUpload call DocxUpload(<q-args>)
-command! -range -nargs=+ -complete=customlist,DocxInsertFileComplete DocxInsertFile call DocxInsertFile(<q-args>)
-command! -range -nargs=1 -complete=customlist,DocxInsertOLEComplete DocxInsertOLE call DocxInsertOLE(<q-args>)
-command! -range -nargs=+ -complete=customlist,DocxReplaceImageComplete DocxReplaceImage call DocxReplaceImage(<q-args>)
-command! -range -nargs=+ -complete=customlist,DocxResizeImageComplete DocxResizeImage call DocxResizeImage(<q-args>, <line1>, <line2>, <range>)
-command! -range -nargs=1 -complete=customlist,DocxDeleteFileComplete DocxDeleteFile call DocxDeleteFile(<q-args>)
-command! -nargs=1 -complete=customlist,DocxGotoComplete DocxGoto call DocxGoto(<q-args>)
-command! -range DocxDebug call DocxDebug(<line1>, <line2>)
+command! -range -nargs=1 OfficeIndent call DocxIndent(<q-args>, <line1>, <line2>)
+command! -bar -nargs=? -complete=customlist,DocxPartComplete OfficeHeader call DocxHeader(<q-args>)
+command! -bar -nargs=1 -complete=customlist,DocxChangesComplete OfficeChanges call DocxChanges(<q-args>)
+command! -bar -nargs=? OfficeUpdateFields call DocxUpdateFields(<q-args>)
+command! -nargs=? -complete=customlist,DocxRowComplete OfficeRowAdd call DocxRowAdd(<q-args>)
+command! OfficeRowDel call DocxRowDel()
+command! OfficeListAdd call DocxListAdd()
+command! OfficeListAddBefore call DocxListAddBefore()
+command! OfficeListDel call DocxListDel()
+command! OfficeListEnter call DocxListSmartEnter()
+command! -range OfficeOpen call <SID>DocxOpenCmd(<line1>, <line2>, <range>)
+command! OfficeInfo call DocxHoverInfo()
+command! OfficeListZip call DocxListZip()
+command! -range -nargs=1 -complete=customlist,DocxOpenFileComplete OfficeOpenFile call DocxOpenFile(<q-args>)
+command! -range -nargs=+ -complete=customlist,DocxUploadComplete OfficeUpload call DocxUpload(<q-args>)
+command! -range -nargs=+ -complete=customlist,DocxInsertFileComplete OfficeInsertFile call DocxInsertFile(<q-args>)
+command! -range -nargs=1 -complete=customlist,DocxInsertOLEComplete OfficeInsertOLE call DocxInsertOLE(<q-args>)
+command! -range -nargs=+ -complete=customlist,DocxReplaceImageComplete OfficeReplaceImage call DocxReplaceImage(<q-args>)
+command! -range -nargs=+ -complete=customlist,DocxResizeImageComplete OfficeResizeImage call DocxResizeImage(<q-args>, <line1>, <line2>, <range>)
+command! -range -nargs=1 -complete=customlist,DocxDeleteFileComplete OfficeDeleteFile call DocxDeleteFile(<q-args>)
+command! -range OfficeDebug call DocxDebug(<line1>, <line2>)

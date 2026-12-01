@@ -84,10 +84,10 @@ No Microsoft Word, LibreOffice, WPS Office, Python, Java, or OpenXML SDK is requ
 * Open embedded Excel workbooks inside Vim (when the Excel plugin is installed)
 * Open attachments using the operating system's default application
 * Image runs show their real filename inline (`[IMAGE: photo1.png]`)
-* List every file packed inside the DOCX zip container (`:DocxListZip`)
-* Open any file inside the zip by path, with tab completion (`:DocxOpenFile`)
-* Upload many file types from disk into the DOCX package — images, spreadsheets, documents (docx/doc/odt/rtf/pdf/txt/md), audio, video, archives (`:DocxUpload`)
-* Insert an attachment into the document at the cursor (`:DocxInsertFile`): images are placed as real inline pictures (choose width in cm); other files are inserted as a safe `[📎 name]` marker you can open with `gx`
+* List every file packed inside the DOCX zip container (`:OfficeListZip`)
+* Open any file inside the zip by path, with tab completion (`:OfficeOpenFile`)
+* Upload many file types from disk into the DOCX package — images, spreadsheets, documents (docx/doc/odt/rtf/pdf/txt/md), audio, video, archives (`:OfficeUpload`)
+* Insert an attachment into the document at the cursor (`:OfficeInsertFile`): images are placed as real inline pictures (choose width in cm); other files are inserted as a safe `[📎 name]` marker you can open with `gx`
 
 ### Terminal Image Preview
 
@@ -97,7 +97,7 @@ No Microsoft Word, LibreOffice, WPS Office, Python, Java, or OpenXML SDK is requ
 * Sixel terminal support
 * Automatic fallback to `chafa`
 * Automatic fallback to the system image viewer
-* By default images open in the OS default viewer; set `g:docx_image_open_mode = 'term'` to render inline in supported terminals (kitty/wezterm/sixel/chafa)
+* By default images open in the OS default viewer; set `g:office_image_open_mode = 'term'` to render inline in supported terminals (kitty/wezterm/sixel/chafa)
 
 ### Hover Information
 
@@ -218,57 +218,57 @@ No Microsoft Word, LibreOffice, WPS Office, Python, Java, or OpenXML SDK is requ
 
 | Command              | Description                                       |
 | -------------------- | ---------------------------------------------------- |
-| `:DocxBuild`         | Build the Rust backend                              |
-| `:DocxSave`          | Save the current document                           |
-| `:DocxGoto`          | Jump to a paragraph                                 |
-| `:DocxBold`          | Toggle bold                                         |
-| `:DocxItalic`        | Toggle italic                                       |
-| `:DocxUnderline`     | Toggle underline                                    |
-| `:DocxStrike`        | Toggle strikethrough                                |
-| `:DocxSuper` / `:DocxSub` | Toggle superscript / subscript (shown on the statusline) |
-| `:DocxFont`          | Change font family                                  |
-| `:DocxSize`          | Change font size                                    |
-| `:DocxColor`         | Change font color                                   |
-| `:DocxHighlight`     | Change text highlight                               |
-| `:DocxAlign`         | Change paragraph alignment                          |
-| `:DocxIndent`        | Change paragraph indentation                        |
-| `:DocxHeader [name]` | List headers/footers, or open one (`header1`, `footer2`) in a split to read or edit; `:w` saves it |
-| `:DocxUpdateFields [on\|off]` | Ask Word to refresh the table of contents and other fields next time it opens the file |
-| `:DocxChanges accept\|reject` | Accept or reject all tracked changes (refused, with the reason, for table-cell changes, paragraph merges, and rejecting formatting changes) |
-| `:DocxRowAdd [above\|below]` | Insert an empty table row (same formatting) next to the row at the cursor; writes the file |
-| `:DocxRowDel`        | Delete the table row at the cursor (asks first); writes the file |
-| `:DocxListAdd`       | Insert a paragraph below                            |
-| `:DocxListAddBefore` | Insert a paragraph above                            |
-| `:DocxListDel`       | Delete the current paragraph                        |
-| `:DocxListEnter`     | Smart Enter for lists                                |
-| `:DocxOpen`          | Open embedded media at the cursor; with a range (`:'<,'>DocxOpen`) opens all media in the selected lines in order |
-| `:DocxInfo`          | Refresh formatting information on the statusline     |
-| `:DocxListZip`       | List every file packed inside the DOCX zip container |
-| `:DocxOpenFile`      | Open any file inside the zip by path (tab completion). Excel & DOCX open in a new Vim tab; text/code files (txt, md, json, py, js, rs, …) open in Vim with modeline disabled for safety; everything else opens in the OS default app |
-| `:DocxUpload`        | Upload file(s) from disk into the DOCX package. Accepts a single file, a folder, or a glob (`:DocxUpload ~/dir/*` uploads every supported file in the folder) |
-| `:DocxInsertFile`    | Insert an attachment at the cursor (`:DocxInsertFile <name> [width_cm]`). Images become real inline pictures; other files become a `[📎 name]` marker openable with `gx` |
-| `:DocxResizeImage`   | Resize the inline image in the current paragraph: `:DocxResizeImage fit` (full page width), `width <cm>` (height auto), or `height <cm>` (width auto) |
-| `:DocxGoto`          | Jump to a paragraph                                 |
-| `:DocxDebug`         | Debug paragraph mapping                             |
+| `:OfficeBuild`         | Build the Rust backend                              |
+| `:OfficeSave`          | Save the current document                           |
+| `:OfficeGoto`          | Jump to a paragraph                                 |
+| `:OfficeBold`          | Toggle bold                                         |
+| `:OfficeItalic`        | Toggle italic                                       |
+| `:OfficeUnderline`     | Toggle underline                                    |
+| `:OfficeStrike`        | Toggle strikethrough                                |
+| `:OfficeSuper` / `:OfficeSub` | Toggle superscript / subscript (shown on the statusline) |
+| `:OfficeFont`          | Change font family                                  |
+| `:OfficeSize`          | Change font size                                    |
+| `:OfficeColor`         | Change font color                                   |
+| `:OfficeHighlight`     | Change text highlight                               |
+| `:OfficeAlign`         | Change paragraph alignment                          |
+| `:OfficeIndent`        | Change paragraph indentation                        |
+| `:OfficeHeader [name]` | List headers/footers, or open one (`header1`, `footer2`) in a split to read or edit; `:w` saves it |
+| `:OfficeUpdateFields [on\|off]` | Ask Word to refresh the table of contents and other fields next time it opens the file |
+| `:OfficeChanges accept\|reject` | Accept or reject all tracked changes (refused, with the reason, for table-cell changes, paragraph merges, and rejecting formatting changes) |
+| `:OfficeRowAdd [above\|below]` | Insert an empty table row (same formatting) next to the row at the cursor; writes the file |
+| `:OfficeRowDel`        | Delete the table row at the cursor (asks first); writes the file |
+| `:OfficeListAdd`       | Insert a paragraph below                            |
+| `:OfficeListAddBefore` | Insert a paragraph above                            |
+| `:OfficeListDel`       | Delete the current paragraph                        |
+| `:OfficeListEnter`     | Smart Enter for lists                                |
+| `:OfficeOpen`          | Open embedded media at the cursor; with a range (`:'<,'>OfficeOpen`) opens all media in the selected lines in order |
+| `:OfficeInfo`          | Refresh formatting information on the statusline     |
+| `:OfficeListZip`       | List every file packed inside the DOCX zip container |
+| `:OfficeOpenFile`      | Open any file inside the zip by path (tab completion). Excel & DOCX open in a new Vim tab; text/code files (txt, md, json, py, js, rs, …) open in Vim with modeline disabled for safety; everything else opens in the OS default app |
+| `:OfficeUpload`        | Upload file(s) from disk into the DOCX package. Accepts a single file, a folder, or a glob (`:OfficeUpload ~/dir/*` uploads every supported file in the folder) |
+| `:OfficeInsertFile`    | Insert an attachment at the cursor (`:OfficeInsertFile <name> [width_cm]`). Images become real inline pictures; other files become a `[📎 name]` marker openable with `gx` |
+| `:OfficeResizeImage`   | Resize the inline image in the current paragraph: `:OfficeResizeImage fit` (full page width), `width <cm>` (height auto), or `height <cm>` (width auto) |
+| `:OfficeGoto`          | Jump to a paragraph                                 |
+| `:OfficeDebug`         | Debug paragraph mapping                             |
 
 ---
 
 ## Limitations
 
 * Whole lines moved unchanged (`dd` + `p`, `:m`) keep their formatting, links, images and footnotes; move and edit in two separate saves. Copied lines (`yy` + `p`) are plain new paragraphs
-* Use `:DocxRowAdd` / `:DocxRowDel` for table rows; adding/removing cells or columns is refused; so is deleting a paragraph that holds a section break
+* Use `:OfficeRowAdd` / `:OfficeRowDel` for table rows; adding/removing cells or columns is refused; so is deleting a paragraph that holds a section break
 * If the file changed on disk since it was loaded, saving is refused (`:e!` reloads, `:w!` overwrites)
 * Opening an attachment of an unfamiliar type asks for confirmation
 * Only `.docx` files are supported.
 * Images and embedded objects are preserved but cannot be edited.
-* Headers and footers are edited separately with `:DocxHeader`
+* Headers and footers are edited separately with `:OfficeHeader`
 * Comments are shown on the statusline but cannot be edited.
 * Cell background colours and section ends (page size, orientation) are shown
 * New edits are not recorded as tracked changes (a warning is shown when the file has Track Changes on).
 * Extremely complex Word layouts may not render identically to Microsoft Word.
 * Page numbers come from a built-in layout simulation (fonts, styles, spacing, tables, images, headers). Expect to be off by a page or two on long documents; floating objects, text boxes and footnotes are ignored. Missing fonts make it less accurate (shown on the statusline); add font folders with the `DOCX_FONT_DIRS` environment variable
 * Soft line break (U+2028, shown as one character), page break `^L` and column break `^K`; keep them to keep the break.
-* Textboxes, formulas and tracked deletions show as read-only `[TEXTBOX: …]`, `[MATH: …]`, `[-…-]`; tracked insertions are green. Use `:DocxChanges` to accept or reject them all at once
+* Textboxes, formulas and tracked deletions show as read-only `[TEXTBOX: …]`, `[MATH: …]`, `[-…-]`; tracked insertions are green. Use `:OfficeChanges` to accept or reject them all at once
 * Inserted symbols show as the closest Unicode character (`¤` if unknown) and stay intact unless you replace them
 * New lines cannot be typed inside a table (use `o`); the save is refused instead of dropping text.
 * Run `cargo test --release` in `rs/` for the round-trip checks.

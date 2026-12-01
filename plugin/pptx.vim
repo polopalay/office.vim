@@ -4,9 +4,6 @@ if exists('g:loaded_pptxPlugin')
 endif
 let g:loaded_pptxPlugin = 1
 
-let s:rs_root = fnamemodify(expand('<sfile>:p'), ':h:h') . '/rs'
-let s:bin = s:rs_root . '/target/release/pptx' . (has('win32') ? '.exe' : '')
-
 augroup PptxViewer
     autocmd!
     autocmd BufReadCmd *.pptx call s:Open()
@@ -32,34 +29,8 @@ augroup PptxViewerInit
     autocmd VimEnter,SourcePost * call s:OverrideZip()
 augroup END
 
-function! s:Build() abort
-    if !executable('cargo')
-        echoerr 'cargo not found in PATH'
-        return 0
-    endif
-    echo 'Building pptx...'
-    let l:out = systemlist('cargo build --release -p pptx --manifest-path '
-                \ . shellescape(s:rs_root . '/Cargo.toml'))
-    if v:shell_error
-        echoerr join(l:out, "\n")
-        return 0
-    endif
-    return 1
-endfunction
-command! PptxBuild if s:Build() | echo 'Build success' | endif
-
-" Rebuild when the sources are newer than the binary (after a plugin update).
-function! s:EnsureBuilt() abort
-    let l:src = glob(s:rs_root . '/pptx/src/*.rs', 0, 1)
-                \ + [s:rs_root . '/Cargo.toml', s:rs_root . '/pptx/Cargo.toml']
-    if filereadable(s:bin) && getftime(s:bin) >= max(map(l:src, 'getftime(v:val)'))
-        return 1
-    endif
-    return s:Build() || filereadable(s:bin)
-endfunction
-
 function! s:Run(args) abort
-    return systemlist(join(map([s:bin] + a:args, 'shellescape(v:val)'), ' '))
+    return systemlist(join(map([office#Bin(), 'pptx'] + a:args, 'shellescape(v:val)'), ' '))
 endfunction
 
 " ponytail: mtime (seconds) + size; hash the file if that proves too coarse.
@@ -80,7 +51,7 @@ function! s:Open() abort
     setlocal buftype=nofile noswapfile nomodifiable nomodeline
     autocmd! PptxViewer BufWriteCmd <buffer>
     let b:pptx_file = fnamemodify(expand('<amatch>'), ':p')
-    if !s:EnsureBuilt()
+    if !office#EnsureBuilt()
         return
     endif
     let l:out = s:Run(['open', b:pptx_file])

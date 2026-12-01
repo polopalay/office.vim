@@ -123,7 +123,7 @@ The Rust backend is built automatically the first time an Excel file is opened.
 To build manually:
 
 ```vim
-:ExcelBuild
+:OfficeBuild
 ```
 
 Generated binary:
@@ -175,7 +175,7 @@ Save normally:
 or
 
 ```vim
-:ExcelSave
+:OfficeSave
 ```
 
 ---
@@ -184,11 +184,11 @@ or
 
 | Command                    | Description      |
 | -------------------------- | ---------------- |
-| `:ExcelSheets`             | List worksheets  |
-| `:ExcelSheetOpen Sheet1`   | Open worksheet   |
-| `:ExcelSheetAdd NewSheet`  | Create worksheet |
-| `:ExcelSheetRename`        | Rename worksheet |
-| `:ExcelSheetDelete Sheet1` | Delete worksheet |
+| `:OfficeSheets`             | List worksheets  |
+| `:OfficeSheetOpen Sheet1`   | Open worksheet   |
+| `:OfficeSheetAdd NewSheet`  | Create worksheet |
+| `:OfficeSheetRename`        | Rename worksheet |
+| `:OfficeSheetDelete Sheet1` | Delete worksheet |
 
 ---
 
@@ -197,7 +197,7 @@ or
 Jump directly to a cell.
 
 ```vim
-:ExcelGoto C15
+:OfficeGoto C15
 ```
 
 Tab completion is supported.
@@ -370,49 +370,49 @@ Additional features
 ## Font Color
 
 ```vim
-:ExcelSetFg red
+:OfficeSetFg red
 ```
 
 Visual mode:
 
 ```vim
-:'<,'>ExcelSetFg blue
+:'<,'>OfficeSetFg blue
 ```
 
 ## Background Color
 
 ```vim
-:ExcelSetBg yellow
+:OfficeSetBg yellow
 ```
 
 Visual mode:
 
 ```vim
-:'<,'>ExcelSetBg "#FFE599"
+:'<,'>OfficeSetBg "#FFE599"
 ```
 
 ## Bold
 
 ```vim
-:ExcelBold
+:OfficeBold
 ```
 
 Visual selection:
 
 ```vim
-:'<,'>ExcelBold
+:'<,'>OfficeBold
 ```
 
 ## Italic
 
 ```vim
-:ExcelItalic
+:OfficeItalic
 ```
 
 Visual selection:
 
 ```vim
-:'<,'>ExcelItalic
+:'<,'>OfficeItalic
 ```
 
 ---
@@ -422,19 +422,19 @@ Visual selection:
 Merge selected cells:
 
 ```vim
-:'<,'>ExcelMerge
+:'<,'>OfficeMerge
 ```
 
 Unmerge:
 
 ```vim
-:ExcelUnmerge
+:OfficeUnmerge
 ```
 
 or
 
 ```vim
-:'<,'>ExcelUnmerge
+:'<,'>OfficeUnmerge
 ```
 
 ---
@@ -465,7 +465,7 @@ Custom colors:
 Example:
 
 ```vim
-:ExcelSetBg "#D9EAD3"
+:OfficeSetBg "#D9EAD3"
 ```
 
 ---
@@ -474,22 +474,22 @@ Example:
 
 | Command             | Description             |
 | ------------------- | ----------------------- |
-| `:ExcelBuild`       | Build Rust backend      |
-| `:ExcelSave`        | Save workbook           |
-| `:ExcelSheets`      | List worksheets         |
-| `:ExcelSheetOpen`   | Open worksheet          |
-| `:ExcelSheetAdd`    | Add worksheet           |
-| `:ExcelSheetRename` | Rename worksheet        |
-| `:ExcelSheetDelete` | Delete worksheet        |
-| `:ExcelGoto`        | Jump to a cell          |
-| `:ExcelShowFormula` | Toggle formula display  |
-| `:ExcelSetFg`       | Change font color       |
-| `:ExcelSetBg`       | Change background color |
-| `:ExcelBold`        | Toggle bold             |
-| `:ExcelItalic`      | Toggle italic           |
-| `:ExcelMerge`       | Merge cells             |
-| `:ExcelUnmerge`     | Unmerge cells           |
-| `:ExcelApplyFormula` | Fill the first cell's formula over the selection |
+| `:OfficeBuild`       | Build Rust backend      |
+| `:OfficeSave`        | Save workbook           |
+| `:OfficeSheets`      | List worksheets         |
+| `:OfficeSheetOpen`   | Open worksheet          |
+| `:OfficeSheetAdd`    | Add worksheet           |
+| `:OfficeSheetRename` | Rename worksheet        |
+| `:OfficeSheetDelete` | Delete worksheet        |
+| `:OfficeGoto`        | Jump to a cell          |
+| `:OfficeShowFormula` | Toggle formula display  |
+| `:OfficeSetFg`       | Change font color       |
+| `:OfficeSetBg`       | Change background color |
+| `:OfficeBold`        | Toggle bold             |
+| `:OfficeItalic`      | Toggle italic           |
+| `:OfficeMerge`       | Merge cells             |
+| `:OfficeUnmerge`     | Unmerge cells           |
+| `:OfficeApplyFormula` | Fill the first cell's formula over the selection |
 
 ---
 
