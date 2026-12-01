@@ -1015,7 +1015,7 @@ function! s:OfficeSetupBufferOptions() abort
     " qua DocxListAdd() (xử lý qua binary, giữ border nguyên vẹn).
     " Dùng <expr> để quyết định runtime: dòng table -> route DocxListAdd,
     " dòng thường -> <CR> mặc định.
-    inoremap <buffer> <expr> <CR> <SID>DocxSmartCR()
+    inoremap <buffer> <expr> <CR> <SID>OfficeSmartCR()
 endfunction
 " ----------------------------------------------------------------------------
 " s:OfficeSmartCR(): trả về keys thay cho <CR> gốc khi gõ Enter trong Insert
@@ -2545,7 +2545,7 @@ command! OfficeListAdd call DocxListAdd()
 command! OfficeListAddBefore call DocxListAddBefore()
 command! OfficeListDel call DocxListDel()
 command! OfficeListEnter call DocxListSmartEnter()
-command! -range OfficeOpen call <SID>DocxOpenCmd(<line1>, <line2>, <range>)
+command! -range OfficeOpen call <SID>OfficeOpenCmd(<line1>, <line2>, <range>)
 command! OfficeInfo call DocxHoverInfo()
 command! OfficeListZip call DocxListZip()
 command! -range -nargs=1 -complete=customlist,DocxOpenFileComplete OfficeOpenFile call DocxOpenFile(<q-args>)

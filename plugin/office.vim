@@ -27,7 +27,7 @@ function! s:Dispatch(name, ...) abort
 endfunction
 
 function! s:Save() abort
-    if &filetype ==# 'pptx'
+    if &filetype =~# '^pptx'
         write
     else
         call s:Dispatch('Save')

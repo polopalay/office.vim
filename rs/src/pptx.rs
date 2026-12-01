@@ -1,11 +1,15 @@
 //! `pptx open <file>`                  -> print slide text, one paragraph per line
 //! `pptx save <file> <text> [out]`     -> write edited lines back, print the new text
+//! `pptx render <file> <cols>`         -> positioned slide view (see `preview.rs`)
+//! `pptx savecanvas <file> <cols> <canvas> [out]` -> save an edited slide view
 //!
 //! No line map is stored: save re-reads the original file, rebuilds the same
 //! line list and compares by position. Only changed `<a:t>` contents are
 //! spliced into the XML; every other byte and zip entry is copied as is.
 //! ponytail: assumes the standard `a:`/`p:`/`r:` prefixes (PowerPoint,
 //! LibreOffice, Google Slides); resolve namespaces if another producer differs.
+
+mod preview;
 
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
@@ -35,7 +39,8 @@ type Para = Vec<Seg>;
 
 enum Line {
     Marker(String),
-    Text { part: String, segs: Para },
+    /// `ord`: number of the `a:p` within its part (outside mc:Fallback).
+    Text { part: String, ord: usize, segs: Para },
 }
 
 impl Line {
@@ -48,12 +53,13 @@ impl Line {
 }
 
 /// Paragraphs that hold at least one editable run, in document order.
-fn paragraphs(xml: &str) -> Res<Vec<Para>> {
+fn paragraphs(xml: &str) -> Res<Vec<(usize, Para)>> {
     let bom = if xml.starts_with('\u{feff}') { 3 } else { 0 };
     let mut reader = Reader::from_str(&xml[bom..]);
     let mut out = Vec::new();
     let mut para: Option<Para> = None;
     let (mut in_field, mut fallback) = (false, 0usize);
+    let mut count = 0;
     loop {
         let before = reader.buffer_position() + bom;
         match reader.read_event()? {
@@ -63,7 +69,10 @@ fn paragraphs(xml: &str) -> Res<Vec<Para>> {
             Event::End(e) if e.name().as_ref() == b"mc:Fallback" => fallback -= 1,
             _ if fallback > 0 => {}
             Event::Start(e) => match e.name().as_ref() {
-                b"a:p" => para = Some(Vec::new()),
+                b"a:p" => {
+                    para = Some(Vec::new());
+                    count += 1;
+                }
                 b"a:fld" => in_field = true,
                 b"a:t" => {
                     let start = reader.buffer_position() + bom;
@@ -92,6 +101,7 @@ fn paragraphs(xml: &str) -> Res<Vec<Para>> {
                 }
                 _ => {}
             },
+            Event::Empty(e) if e.name().as_ref() == b"a:p" => count += 1,
             Event::Empty(e) => {
                 if let Some(p) = para.as_mut() {
                     match e.name().as_ref() {
@@ -110,7 +120,7 @@ fn paragraphs(xml: &str) -> Res<Vec<Para>> {
                 b"a:p" => {
                     if let Some(p) = para.take() {
                         if p.iter().any(|s| s.span.is_some()) {
-                            out.push(p);
+                            out.push((count - 1, p));
                         }
                     }
                 }
@@ -248,7 +258,7 @@ fn lines(zip: &mut Zip) -> Res<(Vec<Line>, HashMap<String, String>)> {
             if let (Some(h), false) = (header, paras.is_empty()) {
                 out.push(Line::Marker(h.to_string()));
             }
-            out.extend(paras.into_iter().map(|segs| Line::Text { part: part.clone(), segs }));
+            out.extend(paras.into_iter().map(|(ord, segs)| Line::Text { part: part.clone(), ord, segs }));
             parts.insert(part, xml);
         }
     }
@@ -265,10 +275,16 @@ fn open(path: &str) -> Res<()> {
 }
 
 fn save(path: &str, text_file: &str, out: &str) -> Res<()> {
-    let mut zip = ZipArchive::new(File::open(path)?)?;
-    let (old, mut parts) = lines(&mut zip)?;
     let text = std::fs::read_to_string(text_file)?;
     let new: Vec<&str> = text.strip_suffix('\n').unwrap_or(&text).split('\n').collect();
+    save_lines(path, &new, out)?;
+    open(out)
+}
+
+/// Write the edited text-view lines to `out`. This is the only code writing XML.
+fn save_lines(path: &str, new: &[&str], out: &str) -> Res<()> {
+    let mut zip = ZipArchive::new(File::open(path)?)?;
+    let (old, mut parts) = lines(&mut zip)?;
 
     let mut splices: HashMap<&str, Vec<(Range<usize>, String)>> = HashMap::new();
     for (i, line) in old.iter().enumerate() {
@@ -280,7 +296,7 @@ fn save(path: &str, text_file: &str, out: &str) -> Res<()> {
             Line::Marker(m) => {
                 return Err(format!("NOT saved: line {} must stay \"{m}\" (adding/removing lines is not supported)", i + 1).into())
             }
-            Line::Text { part, segs } => splices
+            Line::Text { part, segs, .. } => splices
                 .entry(part)
                 .or_default()
                 .extend(edit(segs, now).map_err(|e| format!("NOT saved: line {}: {e}", i + 1))?),
@@ -312,7 +328,7 @@ fn save(path: &str, text_file: &str, out: &str) -> Res<()> {
         }
         atomic_write(out, path, &writer.finish()?.into_inner())?;
     }
-    open(out)
+    Ok(())
 }
 
 /// Temp file + rename; follows symlinks and keeps the permissions of the file
@@ -344,7 +360,10 @@ pub fn main(args: Vec<String>) -> ExitCode {
         ["open", file] => open(file),
         ["save", file, text] => save(file, text, file),
         ["save", file, text, out] => save(file, text, out),
-        _ => Err("usage: pptx open <file> | pptx save <file> <text> [out]".into()),
+        ["render", file, cols] => preview::columns(cols).and_then(|c| preview::render(file, c)),
+        ["savecanvas", file, cols, canvas] => preview::columns(cols).and_then(|c| preview::save(file, c, canvas, file)),
+        ["savecanvas", file, cols, canvas, out] => preview::columns(cols).and_then(|c| preview::save(file, c, canvas, out)),
+        _ => Err("usage: pptx open <file> | save <file> <text> [out] | render <file> <cols> | savecanvas <file> <cols> <canvas> [out]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
