@@ -1,4 +1,5 @@
-" View and edit the text of PowerPoint .pptx files (one paragraph per line).
+" View and edit PowerPoint .pptx files: the slides are drawn in place and
+" their text can be typed over.
 if exists('g:loaded_pptxPlugin')
     finish
 endif
@@ -45,67 +46,7 @@ function! s:SetLines(lines) abort
     endif
 endfunction
 
-function! s:Open() abort
-    " Locked until loaded, so a failed open can never be written over the file.
-    " nomodeline: the text comes from an untrusted document.
-    setlocal buftype=nofile noswapfile nomodifiable nomodeline
-    autocmd! PptxViewer BufWriteCmd <buffer>
-    let b:pptx_file = fnamemodify(expand('<amatch>'), ':p')
-    if !office#EnsureBuilt()
-        return
-    endif
-    let l:out = s:Run(['open', b:pptx_file])
-    if v:shell_error
-        echoerr join(l:out, "\n")
-        return
-    endif
-    let b:pptx_stamp = s:Stamp(b:pptx_file)
-    setlocal modifiable noreadonly
-    " No undo step for loading, so `u` cannot empty the buffer.
-    let l:undolevels = &l:undolevels
-    setlocal undolevels=-1
-    call s:SetLines(l:out)
-    let &l:undolevels = l:undolevels
-    setlocal buftype=acwrite bufhidden=hide wrap linebreak filetype=pptx nomodified
-    syntax match PptxSlide /^═══ Slide \d\+ ═══$/
-    syntax match PptxNotes /^─── Notes ───$/
-    highlight default link PptxSlide Title
-    highlight default link PptxNotes Comment
-    autocmd PptxViewer BufWriteCmd <buffer> call s:Save(expand('<amatch>'))
-endfunction
-
-function! s:Save(path) abort
-    let l:target = fnamemodify(a:path, ':p')
-    let l:other = resolve(l:target) !=# resolve(b:pptx_file)
-    if l:other && filereadable(l:target) && !v:cmdbang
-        echoerr 'File exists (add ! to override): ' . l:target
-        return
-    endif
-    if !l:other && !v:cmdbang && s:Stamp(b:pptx_file) != b:pptx_stamp
-        echoerr 'NOT saved: file changed on disk (:e! to reload, :w! to overwrite)'
-        return
-    endif
-    let l:tmp = tempname()
-    call writefile(getline(1, '$'), l:tmp)
-    let l:out = s:Run(['save', b:pptx_file, l:tmp, l:target])
-    let l:failed = v:shell_error
-    call delete(l:tmp)
-    if l:failed
-        echoerr join(l:out, "\n")
-        return
-    endif
-    if l:other
-        echo 'Written: ' . l:target
-        return
-    endif
-    let b:pptx_stamp = s:Stamp(b:pptx_file)
-    call s:SetLines(l:out)
-    set nomodified
-    echo 'PPTX saved'
-endfunction
-
-" ---- slide view: the slides drawn in place, text editable ----
-let s:ns = has('nvim') ? nvim_create_namespace('office_preview') : 0
+let s:ns = has('nvim') ? nvim_create_namespace('office_slides') : 0
 let s:groups = {}
 
 function! s:Cterm(hex) abort
@@ -129,34 +70,19 @@ function! s:Group(b, i, u, fg, bg) abort
     return l:name
 endfunction
 
-" A color scheme change clears highlight groups.
-function! s:Redefine() abort
-    for l:command in values(s:groups)
-        execute l:command
-    endfor
-endfunction
-autocmd PptxViewer ColorScheme * call s:Redefine()
 
-" Show the output of `render` / `savecanvas`. Returns 0 if it has no style block.
-function! s:Draw(out) abort
-    let l:split = index(a:out, '@@STYLE@@')
-    if l:split < 0
-        return 0
-    endif
-    let l:view = winsaveview()
-    let b:pptx_stamp = s:Stamp(b:pptx_source)
-    setlocal modifiable
-    " no undo across a redraw: it would bring back a stale drawing
-    let l:undolevels = &l:undolevels
-    setlocal undolevels=-1
-    call s:SetLines(a:out[: l:split - 1])
-    let &l:undolevels = l:undolevels
+function! s:ClearColors() abort
     if has('nvim')
         call nvim_buf_clear_namespace(0, s:ns, 0, -1)
     else
         call prop_clear(1, line('$'))
     endif
-    for l:item in a:out[l:split + 1 :]
+    syntax clear
+endfunction
+
+" `styles`: lines of `line byte_start byte_len b i u fg bg`
+function! s:Color(styles) abort
+    for l:item in a:styles
         let [l:line, l:start, l:len, l:b, l:i, l:u, l:fg, l:bg] = split(l:item, ' ')
         let l:group = s:Group(str2nr(l:b), str2nr(l:i), str2nr(l:u), l:fg, l:bg)
         if has('nvim')
@@ -166,105 +92,109 @@ function! s:Draw(out) abort
             call prop_add(str2nr(l:line), l:start + 1, {'length': str2nr(l:len), 'type': l:group})
         endif
     endfor
-    setlocal nomodified
+endfunction
+
+" Show the output of `render` / `savecanvas`, drawn `cols` wide.
+" Returns 0, leaving the buffer alone, if it has no style block.
+function! s:Show(out, cols) abort
+    let l:split = index(a:out, '@@STYLE@@')
+    if l:split < 0
+        return 0
+    endif
+    let l:view = winsaveview()
+    let b:pptx_cols = a:cols
+    let b:pptx_stamp = s:Stamp(b:pptx_file)
+    setlocal modifiable noreadonly
+    call s:ClearColors()
+    " no undo across a load: `u` must not bring back an empty or stale buffer
+    let l:undolevels = &l:undolevels
+    setlocal undolevels=-1
+    call s:SetLines(a:out[: l:split - 1])
+    let &l:undolevels = l:undolevels
+    call s:Color(a:out[l:split + 1 :])
+    setlocal buftype=acwrite bufhidden=hide nomodified
     call winrestview(l:view)
     return 1
 endfunction
 
-function! s:Render() abort
+" Draw the file into the current buffer. Returns 1 on success.
+function! s:Load() abort
+    " set first: they decide the width available to the drawing
+    setlocal nowrap nonumber norelativenumber signcolumn=no foldcolumn=0 nolist nocursorline
+    let l:cols = winwidth(0)
+    let l:out = s:Run(['render', b:pptx_file, string(l:cols)])
+    if !v:shell_error && s:Show(l:out, l:cols)
+        return 1
+    endif
+    echohl ErrorMsg | echomsg join(l:out, ' ') | echohl None
+    return 0
+endfunction
+
+function! s:Open() abort
+    " Locked until loaded, so a failed open can never be written over the file.
+    " nomodeline: the text comes from an untrusted document.
+    setlocal buftype=nofile noswapfile nomodifiable nomodeline
+    setlocal textwidth=0 wrapmargin=0 formatoptions= noautoindent nosmartindent indentexpr=
+    autocmd! PptxViewer BufWriteCmd <buffer>
+    let b:pptx_file = fnamemodify(expand('<amatch>'), ':p')
     if !office#EnsureBuilt()
         return
     endif
-    let b:pptx_cols = winwidth(0)
-    let l:out = s:Run(['render', b:pptx_source, string(b:pptx_cols)])
-    if v:shell_error || !s:Draw(l:out)
-        echoerr join(l:out, "\n")
-        return
+    setlocal filetype=pptx
+    inoremap <buffer> <CR> <Cmd>echo 'Rows cannot be added to a slide'<CR>
+    if s:Load()
+        autocmd PptxViewer BufWriteCmd <buffer> call s:Save(expand('<amatch>'))
     endif
-    " editable only once loaded, so a failed load can never be saved
-    setlocal buftype=acwrite
 endfunction
 
-function! s:SaveView(target) abort
-    if a:target !=# bufname('%')
-        echoerr 'NOT saved: the slide view only saves its own file; use the text view to write another one'
+function! s:Save(path) abort
+    let l:target = fnamemodify(a:path, ':p')
+    let l:other = resolve(l:target) !=# resolve(b:pptx_file)
+    if l:other && filereadable(l:target) && !v:cmdbang
+        echoerr 'File exists (add ! to override): ' . l:target
         return
     endif
-    if !v:cmdbang && s:Stamp(b:pptx_source) != b:pptx_stamp
-        echoerr 'NOT saved: file changed on disk (:w! to overwrite, :e! to discard this view''s edits)'
+    if !l:other && !v:cmdbang && s:Stamp(b:pptx_file) != b:pptx_stamp
+        echoerr 'NOT saved: file changed on disk (:e! to reload, :w! to overwrite)'
         return
     endif
     let l:tmp = tempname()
     call writefile(getline(1, '$'), l:tmp)
-    let l:out = s:Run(['savecanvas', b:pptx_source, string(b:pptx_cols), l:tmp])
+    let l:out = s:Run(['savecanvas', b:pptx_file, string(b:pptx_cols), l:tmp, l:target])
     let l:failed = v:shell_error
     call delete(l:tmp)
-    if l:failed || !s:Draw(l:out)
+    if l:failed
         echoerr join(l:out, "\n")
         return
     endif
-    echo 'PPTX saved'
-endfunction
-
-" On entering a buffer: redraw / reload it if the other one saved the file.
-function! s:Refresh() abort
-    if exists('b:pptx_source') && exists('b:pptx_stamp') && s:Stamp(b:pptx_source) != b:pptx_stamp
-        if &modified
-            echomsg 'The file changed on disk; this view still holds unsaved edits'
-        else
-            call s:Render()
-        endif
-    elseif exists('b:pptx_file') && exists('b:pptx_stamp') && !&modified
-                \ && s:Stamp(b:pptx_file) != b:pptx_stamp
-        let l:out = s:Run(['open', b:pptx_file])
-        if !v:shell_error
-            let b:pptx_stamp = s:Stamp(b:pptx_file)
-            call s:SetLines(l:out)
-            setlocal nomodified
-        endif
-    endif
-endfunction
-autocmd PptxViewer BufEnter * call s:Refresh()
-" :e! on the view drops its edits and draws the file again.
-autocmd PptxViewer BufReadCmd pptxview://* if exists('b:pptx_source') | call s:Render() | endif
-
-" :OfficePreview opens in a new tab; :vertical / :botright OfficePreview split.
-function! s:Preview(mods) abort
-    if &filetype !=# 'pptx' || !exists('b:pptx_file')
-        echoerr ':OfficePreview works only in .pptx buffers'
+    if l:other
+        echo 'Written: ' . l:target
         return
     endif
-    if &modified
-        echomsg 'The slide view shows the saved file; :w first to include your changes'
-    endif
-    let l:file = b:pptx_file
-    let l:slide = matchstr(getline(search('^═══ Slide \d\+ ═══$', 'bcnW')), '\d\+')
-    " must not end in .pptx, or the text view's autocommands would take it
-    let l:name = 'pptxview://' . l:file . '::slides'
-    let l:buf = bufnr('^' . l:name . '$')
-    let l:win = l:buf > 0 ? bufwinid(l:buf) : -1
-    if l:win > 0
-        call win_gotoid(l:win)
-    else
-        execute (empty(a:mods) ? 'tab' : a:mods) 'split'
-        " an existing buffer may hold unsaved edits: show it as it is
-        execute 'silent' (l:buf > 0 ? 'buffer ' . l:buf : 'edit ' . fnameescape(l:name))
-        setlocal nowrap nonumber norelativenumber signcolumn=no nolist nocursorline
-    endif
-    if !exists('b:pptx_source')
-        " locked until the first render succeeds
-        setlocal buftype=nofile bufhidden=hide noswapfile nobuflisted nomodeline nomodifiable
-        setlocal textwidth=0 wrapmargin=0 formatoptions= noautoindent nosmartindent indentexpr=
-        setlocal filetype=pptxview
-        let b:pptx_source = l:file
-        inoremap <buffer> <CR> <Cmd>echo 'Rows cannot be added on the slide view'<CR>
-        autocmd PptxViewer BufWriteCmd <buffer> call s:SaveView(expand('<amatch>'))
-        call s:Render()
-    elseif !&modified
-        call s:Render()
-    endif
-    if !empty(l:slide) && !&modified && search('^═══ Slide ' . l:slide . ' ═══$', 'w')
-        normal! zt
+    if s:Show(l:out, b:pptx_cols)
+        " the window may have been resized while there were unsaved edits
+        call s:Refresh()
+        echo 'PPTX saved'
     endif
 endfunction
-command! OfficePreview call s:Preview(<q-mods>)
+
+" Redraw an unmodified buffer when the window width or the file changed.
+function! s:Refresh() abort
+    if !exists('b:pptx_stamp') || &modified
+        return
+    endif
+    if winwidth(0) != b:pptx_cols || s:Stamp(b:pptx_file) != b:pptx_stamp
+        if filereadable(b:pptx_file)
+            call s:Load()
+        endif
+    endif
+endfunction
+augroup PptxRefresh
+    autocmd!
+    autocmd BufEnter,VimEnter,VimResized * call s:Refresh()
+    if exists('##WinResized')
+        autocmd WinResized * call s:Refresh()
+    endif
+    " a color scheme change clears highlight groups
+    autocmd ColorScheme * for s:command in values(s:groups) | execute s:command | endfor
+augroup END

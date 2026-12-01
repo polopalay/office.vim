@@ -22,35 +22,23 @@ Commands, key bindings and limitations: [docs/docx.md](docs/docx.md), [docs/exce
 
 ## PowerPoint
 
-Each slide starts with a `═══ Slide N ═══` line, followed by one line per paragraph (shapes and table cells, in file order), then speaker notes under `─── Notes ───`. Edit the text and `:w`. Only the changed text is rewritten; everything else in the file is kept.
+A `.pptx` opens with its slides drawn as text: text blocks, tables, fill and text colors, bold, italic and underline at their positions, scaled to the window width (redrawn when it changes, unless there are unsaved edits). Type directly on the text and `:w`. Only the changed text is rewritten; everything else in the file is kept.
 
-### Slide view
-
-`:OfficePreview` draws the slides in a new tab (`:vertical OfficePreview` or `:botright OfficePreview` for a split): text blocks, tables, fill and text colors, bold, italic and underline at their positions, scaled to the window width. Type directly on the text and `:w` saves it, then the slides are drawn again.
+Editing:
 
 * Neighbouring text on a row shifts while you type; the layout is redrawn on save
 * Typing at either edge of a text belongs to that text
-* A save is refused, and the file left untouched, for: rows added or removed, text typed in empty space, changes to bullets, numbers, table borders or layout/master text, one change spanning two blocks, and anything the text view refuses (line breaks, fields)
+* A save is refused, and the file left untouched, for: rows added or removed, text typed in empty space, changes to bullets, numbers, table borders or layout/master text, one change spanning two blocks, and changes to soft line breaks or date / slide-number fields
 * Only one changed span per row: to edit two blocks on the same row, save in between
-* Edits on two rows of one paragraph merge into one change and lose the formatting between them: save in between
-* `:w other.pptx` is refused on the slide view
-* Paragraphs that are not completely on screen are read-only; use the text view
-* Images (including background pictures), charts, SmartArt, rotation, font sizes and table styles are not drawn, so the background is darkened where light text would otherwise be unreadable; text that does not fit its box runs on below it
-* `:e!` discards the edits made on the slide view
-* Edit in one buffer at a time: after a save in one, an unmodified other buffer reloads; a modified one refuses to save
-
-### Text view
-
-Limitations:
-
-* Text only: no layout, images, charts, SmartArt or animations
-* Lines cannot be added or removed, so no new/deleted paragraphs or slides; marker lines must not change
-* Empty paragraphs are not shown
-* Lines are matched by position: moving lines moves only the text, bullets and formatting stay in place; save between moves
-* A soft line break shows as U+2028 and cannot be added or removed; date and slide-number fields are read-only
-* Changed text takes the formatting of the run where the change starts; two separate edits on one line count as one change spanning both (save between them to keep formatting)
-* Creating a new `.pptx` is not supported
+* Changed text takes the formatting of the run where the change starts; edits on two rows of one paragraph merge into one change and lose the formatting between them: save in between
 * If the file changed on disk, saving is refused (`:e!` reloads, `:w!` overwrites)
+
+Not supported:
+
+* Speaker notes are not shown
+* Paragraphs that are not completely on screen are read-only
+* No new or deleted paragraphs or slides; creating a new `.pptx`
+* Images (including background pictures), charts, SmartArt, rotation, font sizes and table styles are not drawn, so the background is darkened where light text would otherwise be unreadable; text that does not fit its box runs on below it
 
 ## Development
 

@@ -299,7 +299,10 @@ fn save_lines(path: &str, new: &[&str], out: &str) -> Res<()> {
             Line::Text { part, segs, .. } => splices
                 .entry(part)
                 .or_default()
-                .extend(edit(segs, now).map_err(|e| format!("NOT saved: line {}: {e}", i + 1))?),
+                .extend(edit(segs, now).map_err(|e| {
+                    let old: String = line.text().chars().take(40).collect();
+                    format!("NOT saved: in \"{old}\": {e}")
+                })?),
         }
     }
     if old.len() != new.len() {
