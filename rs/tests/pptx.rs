@@ -124,8 +124,8 @@ fn render_positions_and_styles() {
     // group maps the child to column 10, row 5, twice its child size
     assert_eq!(lines[6].find("đậm nghiêng"), Some(10));
     // byte offsets: "đậm" is 6 bytes
-    assert!(styles.contains("\n7 10 6 1 0 0 C00000 FFFFFF\n"), "{styles}");
-    assert!(styles.contains(" 0 1 0 000000 FFFFFF\n"), "{styles}");
+    assert!(styles.contains("\n7 10 6 1 0 0 C00000 -\n"), "{styles}");
+    assert!(styles.contains(" 0 1 0 - -\n"), "{styles}");
 }
 
 #[test]
@@ -232,4 +232,58 @@ fn edit_on_the_slide_view() {
         assert!(ok, "{msg}");
         assert_eq!(entry(&copy, "ppt/slides/slide1.xml"), slide.replace(old, new), "{from} -> {to}");
     }
+}
+
+#[test]
+fn table_borders() {
+    let file = format!("{}/b.pptx", env!("CARGO_TARGET_TMPDIR"));
+    let cell = |attr: &str, text: &str| format!("<a:tc{attr}><a:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></a:txBody></a:tc>");
+    // first row merged across both columns; the table reaches the right edge
+    let slide = format!(
+        r#"<p:sld><p:cSld><p:spTree><p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="4000" cy="800"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="2000"/><a:gridCol w="2000"/></a:tblGrid><a:tr h="200">{}{}</a:tr><a:tr h="200">{}{}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"#,
+        cell(r#" gridSpan="2""#, "đầu"),
+        cell(r#" hMerge="1""#, ""),
+        cell("", "a"),
+        cell("", "b"),
+    );
+    let rel = |kind: &str, target: &str| {
+        format!(r#"<Relationships><Relationship Id="rId1" Type="x/{kind}" Target="{target}"/></Relationships>"#)
+    };
+    let mut zw = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+    for (name, body) in [
+        ("ppt/presentation.xml", r#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="4000" cy="2000"/></p:presentation>"#.to_string()),
+        ("ppt/_rels/presentation.xml.rels", rel("slide", "slides/slide1.xml")),
+        ("ppt/slides/slide1.xml", slide),
+        ("ppt/slides/_rels/slide1.xml.rels", rel("slideLayout", "../slideLayouts/l.xml")),
+        ("ppt/slideLayouts/l.xml", "<p:sldLayout/>".to_string()),
+        ("ppt/slideLayouts/_rels/l.xml.rels", rel("slideMaster", "../slideMasters/m.xml")),
+        ("ppt/slideMasters/m.xml", r#"<p:sldMaster><p:clrMap tx1="dk1"/></p:sldMaster>"#.to_string()),
+        ("ppt/slideMasters/_rels/m.xml.rels", rel("theme", "../theme/t.xml")),
+        ("ppt/theme/t.xml", r#"<a:theme><a:themeElements><a:clrScheme><a:dk1><a:srgbClr val="000000"/></a:dk1></a:clrScheme></a:themeElements></a:theme>"#.to_string()),
+    ] {
+        zw.start_file(name, zip::write::FileOptions::default()).unwrap();
+        zw.write_all(body.as_bytes()).unwrap();
+    }
+    zw.finish().unwrap();
+    let (ok, out) = run(&["render", &file, "41"]);
+    assert!(ok, "{out}");
+    let lines: Vec<&str> = out.split('\n').skip(1).take(5).collect();
+    assert_eq!(lines[0].chars().count(), 41, "{out}");
+    assert!(lines[0].starts_with('┌') && lines[0].ends_with('┐') && !lines[0].contains('┬'), "{out}");
+    assert!(lines[1].starts_with("│đầu") && lines[1].ends_with('│') && lines[1].matches('│').count() == 2, "{out}");
+    assert!(lines[2].starts_with('├') && lines[2].contains('┬') && lines[2].ends_with('┤'), "{out}");
+    assert!(lines[3].matches('│').count() == 3 && lines[4].starts_with('└') && lines[4].contains('┴'), "{out}");
+
+    // cells stay editable between the borders; the borders are read-only
+    let drawn = out.split_once("\n@@STYLE@@\n").unwrap().0.to_string() + "\n";
+    let (canvas, copy) = (format!("{file}.txt"), format!("{file}.copy"));
+    let save = |text: String| {
+        std::fs::write(&canvas, text).unwrap();
+        run(&["savecanvas", &file, "41", &canvas, &copy])
+    };
+    let (ok, msg) = save(drawn.replacen("│a ", "│xa", 1));
+    assert!(ok, "{msg}");
+    assert!(entry(&copy, "ppt/slides/slide1.xml").contains(">xa<"));
+    let (ok, msg) = save(drawn.replacen("├─", "├x", 1));
+    assert!(!ok && msg.starts_with("NOT saved"), "{msg}");
 }

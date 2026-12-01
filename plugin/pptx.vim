@@ -55,12 +55,17 @@ function! s:Cterm(hex) abort
 endfunction
 
 function! s:Group(b, i, u, fg, bg) abort
-    let l:name = 'OfficeView_' . a:b . a:i . a:u . '_' . a:fg . '_' . a:bg
+    " a color `-` leaves the editor's own
+    let l:name = 'OfficeView_' . a:b . a:i . a:u . '_' . tr(a:fg, '-', 'N') . '_' . tr(a:bg, '-', 'N')
     if !has_key(s:groups, l:name)
         let l:attr = join(filter([a:b ? 'bold' : '', a:i ? 'italic' : '', a:u ? 'underline' : ''], '!empty(v:val)'), ',')
         let l:attr = empty(l:attr) ? 'NONE' : l:attr
-        let s:groups[l:name] = printf('highlight %s gui=%s cterm=%s guifg=#%s guibg=#%s ctermfg=%d ctermbg=%d',
-                    \ l:name, l:attr, l:attr, a:fg, a:bg, s:Cterm(a:fg), s:Cterm(a:bg))
+        let s:groups[l:name] = printf('highlight %s gui=%s cterm=%s', l:name, l:attr, l:attr)
+        for [l:key, l:hex] in [['fg', a:fg], ['bg', a:bg]]
+            if l:hex !=# '-'
+                let s:groups[l:name] .= printf(' gui%s=#%s cterm%s=%d', l:key, l:hex, l:key, s:Cterm(l:hex))
+            endif
+        endfor
         execute s:groups[l:name]
         if !has('nvim')
             " typing at the end of a block keeps its look
@@ -189,11 +194,20 @@ function! s:Refresh() abort
         endif
     endif
 endfunction
+" A window can be resized while another one is current (file tree, :vsplit).
+function! s:RefreshWindows() abort
+    for l:window in range(1, winnr('$'))
+        if !empty(getbufvar(winbufnr(l:window), 'pptx_file'))
+            call win_execute(win_getid(l:window), 'call s:Refresh()')
+        endif
+    endfor
+endfunction
 augroup PptxRefresh
     autocmd!
-    autocmd BufEnter,VimEnter,VimResized * call s:Refresh()
+    autocmd BufEnter * call s:Refresh()
+    autocmd VimEnter,VimResized * call s:RefreshWindows()
     if exists('##WinResized')
-        autocmd WinResized * call s:Refresh()
+        autocmd WinResized * call s:RefreshWindows()
     endif
     " a color scheme change clears highlight groups
     autocmd ColorScheme * for s:command in values(s:groups) | execute s:command | endfor

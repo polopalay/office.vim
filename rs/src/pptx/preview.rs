@@ -1,6 +1,7 @@
 //! `office pptx render <file> <cols>`: draw every slide as a character grid with
 //! text blocks, tables, fills, colors, bold/italic/underline at their positions.
-//! Output: the lines, `@@STYLE@@`, then `line byte_start byte_len b i u fg bg`.
+//! Output: the lines, `@@STYLE@@`, then `line byte_start byte_len b i u fg bg`
+//! (a color is `-` where the editor's own applies).
 //! ponytail: no images, charts, SmartArt, rotation or font sizes; table styles
 //! are ignored; color transforms are RGB approximations.
 
@@ -171,7 +172,8 @@ struct Style {
     i: bool,
     u: bool,
     fg: Rgb,
-    bg: Rgb,
+    /// None: the editor background.
+    bg: Option<Rgb>,
 }
 
 /// (text-view line, character index in it) a drawn character comes from.
@@ -208,7 +210,38 @@ impl Canvas {
         for r in y..y + h {
             for c in self.row(r).iter_mut().take(end).skip(x) {
                 if !c.used {
-                    c.style.bg = bg;
+                    c.style.bg = Some(bg);
+                }
+            }
+        }
+    }
+
+    /// Draw a border character, never over text.
+    fn line(&mut self, x: usize, y: usize, c: char) {
+        let cell = &mut self.row(y)[x];
+        if !cell.used {
+            cell.s = c.to_string();
+            cell.style.fg = [160; 3];
+            cell.used = true;
+            cell.owners = vec![None];
+        }
+    }
+
+    /// A horizontal table border. `above` / `below`: the edges that have a
+    /// vertical line on that side; `open`: columns without a line (merged).
+    fn rule(&mut self, y: usize, edges: &[usize], above: &[bool], below: &[bool], open: &[bool]) {
+        let drawn = |n: usize| open.get(n) == Some(&false);
+        for (n, &edge) in edges.iter().enumerate() {
+            let (left, right) = (n > 0 && drawn(n - 1), drawn(n));
+            let mask = u8::from(above[n]) | u8::from(below[n]) << 1 | u8::from(left) << 2 | u8::from(right) << 3;
+            // indexed by up, down, left, right
+            let c = [' ', '│', '│', '│', '─', '┘', '┐', '┤', '─', '└', '┌', '├', '─', '┴', '┬', '┼'][mask as usize];
+            if c != ' ' {
+                self.line(edge, y, c);
+            }
+            if right {
+                for x in edge + 1..edges[n + 1] {
+                    self.line(x, y, '─');
                 }
             }
         }
@@ -260,28 +293,27 @@ fn luma(c: Rgb) -> i32 {
     (299 * c[0] as i32 + 587 * c[1] as i32 + 114 * c[2] as i32) / 1000
 }
 
-fn unreadable(s: Style) -> bool {
-    (luma(s.fg) - luma(s.bg)).abs() < 60
+/// The page itself takes the editor background, as .docx text does; only fills
+/// that differ from it are painted, darkened or lightened if their text would
+/// vanish on them.
+fn editor_backgrounds(canvas: &mut Canvas, page: Rgb) {
+    for c in canvas.rows.iter_mut().flatten() {
+        if c.style.bg == Some(page) {
+            c.style.bg = None;
+        }
+        if let Some(bg) = c.style.bg {
+            if c.used && (luma(c.style.fg) - luma(bg)).abs() < 60 {
+                c.style.bg = Some(if luma(c.style.fg) > 128 { [48; 3] } else { [235; 3] });
+            }
+        }
+    }
 }
 
-/// Pictures are not drawn, so light text meant to sit on one would vanish:
-/// darken the slide if that is most of its text, then any remaining spot.
-fn keep_readable(canvas: &mut Canvas, dark: Rgb) {
-    let slide_bg = canvas.blank.style.bg;
-    let (mut on_bg, mut lost) = (0, 0);
-    for c in canvas.rows.iter().flatten().filter(|c| c.used && c.s != " " && c.style.bg == slide_bg) {
-        on_bg += 1;
-        lost += usize::from(unreadable(c.style) && luma(c.style.fg) > 128);
-    }
-    let darken = lost * 2 > on_bg;
-    for c in canvas.rows.iter_mut().flatten() {
-        if darken && c.style.bg == slide_bg {
-            c.style.bg = dark;
-        }
-        if c.used && unreadable(c.style) {
-            c.style.bg = if luma(c.style.fg) > 128 { dark } else { [235; 3] };
-        }
-    }
+/// Text color on the editor background, which may be light or dark: near-black,
+/// near-white and very pale or deep colors give way to the editor's own color.
+fn keeps_color(c: Rgb) -> bool {
+    let grey = c.iter().max().unwrap_or(&0) - c.iter().min().unwrap_or(&0) < 40;
+    (35..=220).contains(&luma(c)) && !(grey && !(90..=200).contains(&luma(c)))
 }
 
 fn char_width(c: char) -> usize {
@@ -440,7 +472,9 @@ impl Slide<'_> {
                 let r = shape.path("p:style/a:fillRef").filter(|r| r.attr("idx") != Some("0"));
                 r.and_then(|r| self.colors.of(r))
             });
-        if let Some(bg) = fill {
+        // a shape covering the slide is just its background
+        let page = w * h * 10 >= self.grid.0 * self.grid.1 * 9;
+        if let Some(bg) = fill.filter(|_| !page) {
             canvas.fill(x, y, w, h, bg);
         }
 
@@ -522,7 +556,7 @@ impl Slide<'_> {
                     i: flag("i").is_some_and(|v| v == "1" || v == "true"),
                     u: flag("u").is_some_and(|v| v != "none"),
                     fg,
-                    bg: [0; 3],
+                    bg: None,
                 }
             };
             let source = self.sources.get(&p.ord).filter(|_| !decor);
@@ -614,10 +648,28 @@ impl Slide<'_> {
             sum += width;
             edges.push(x + (sum / total * w as f64).round() as usize);
         }
+        // the right border must stay on the slide
+        for edge in &mut edges {
+            *edge = (*edge).min(self.grid.0 - 1);
+        }
         let lists: Vec<&Node> = self.defaults.into_iter().collect();
         let mut top = y;
+        // which edges have a vertical line in the row above
+        let mut above = vec![false; edges.len()];
         for tr in table.all("a:tr") {
-            let min = tr.num("h").map_or(1, |h| (h / self.size.1 * self.grid.1 as f64).round() as usize).max(1);
+            let tcs: Vec<&Node> = tr.all("a:tc").collect();
+            let sides: Vec<bool> = (0..edges.len())
+                .map(|n| n == 0 || n + 1 == edges.len() || tcs.get(n).is_none_or(|c| c.attr("hMerge").is_none()))
+                .collect();
+            // columns merged with the cell above get no line over them
+            let open: Vec<bool> =
+                (0..widths.len()).map(|n| tcs.get(n).is_some_and(|c| c.attr("vMerge").is_some())).collect();
+            canvas.rule(top, &edges, &above, &sides, &open);
+            above = sides.clone();
+            top += 1;
+            // one row of the height goes to the border
+            let min = tr.num("h").map_or(1, |h| (h / self.size.1 * self.grid.1 as f64).round() as usize);
+            let min = min.saturating_sub(1).max(1);
             let mut bottom = top + min;
             let mut cells = Vec::new();
             for (n, tc) in tr.all("a:tc").enumerate() {
@@ -650,21 +702,19 @@ impl Slide<'_> {
                 }
                 bottom = bottom.max(row);
                 if let Some(bg) = tc.child("a:tcPr").and_then(|p| self.colors.fill(p)).flatten() {
-                    canvas.fill(left, top, right - left, row.max(top + min) - top, bg);
+                    canvas.fill(left + 1, top, right.saturating_sub(left + 1), row.max(top + min) - top, bg);
                 }
             }
             for r in top..bottom {
-                for &edge in edges.iter().take(edges.len() - 1).filter(|e| **e < self.grid.0) {
-                    let cell = &mut canvas.row(r)[edge];
-                    if !cell.used {
-                        cell.s = "│".to_string();
-                        cell.style.fg = [160; 3];
-                        cell.used = true;
-                        cell.owners = vec![None];
-                    }
+                for (&edge, _) in edges.iter().zip(&sides).filter(|e| *e.1) {
+                    canvas.line(edge, r, '│');
                 }
             }
             top = bottom;
+        }
+        if top > y {
+            let below = vec![false; edges.len()];
+            canvas.rule(top, &edges, &above, &below, &vec![false; widths.len()]);
         }
     }
 }
@@ -728,7 +778,7 @@ fn build(path: &str, cols: usize) -> Res<View> {
                 None => ctx.colors.of(bg.child("p:bgRef")?),
             }
         });
-        let style = Style { b: false, i: false, u: false, fg: [0; 3], bg: background.unwrap_or([255; 3]) };
+        let style = Style { b: false, i: false, u: false, fg: [0; 3], bg: None };
         let blank = Cell { s: " ".into(), style, used: false, owners: vec![None] };
         let mut canvas = Canvas { cols, blank, rows: Vec::new() };
         canvas.row(rows - 1);
@@ -748,8 +798,7 @@ fn build(path: &str, cols: usize) -> Res<View> {
             }
         }
 
-        let dk2 = ctx.colors.scheme.path("a:dk2/a:srgbClr").and_then(|c| hex(c.attr("val")?));
-        keep_readable(&mut canvas, dk2.filter(|c| luma(*c) < 100).unwrap_or([48; 3]));
+        editor_backgrounds(&mut canvas, background.unwrap_or([255; 3]));
 
         // A paragraph is editable only if all of it is on screen and its text
         // is exactly what the text view holds.
@@ -774,9 +823,11 @@ fn build(path: &str, cols: usize) -> Res<View> {
             let mut run: Option<(usize, Style)> = None;
             let mut emit = |from: usize, to: usize, s: Style, line_no: usize| {
                 let rgb = |c: Rgb| format!("{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
+                let fg = if s.bg.is_some() || keeps_color(s.fg) { rgb(s.fg) } else { "-".into() };
+                let bg = s.bg.map_or_else(|| "-".into(), rgb);
                 styles.push(format!(
-                    "{line_no} {from} {} {} {} {} {} {}",
-                    to - from, u8::from(s.b), u8::from(s.i), u8::from(s.u), rgb(s.fg), rgb(s.bg)
+                    "{line_no} {from} {} {} {} {} {fg} {bg}",
+                    to - from, u8::from(s.b), u8::from(s.i), u8::from(s.u)
                 ));
             };
             for cell in &row {

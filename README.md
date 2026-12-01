@@ -22,7 +22,7 @@ Commands, key bindings and limitations: [docs/docx.md](docs/docx.md), [docs/exce
 
 ## PowerPoint
 
-A `.pptx` opens with its slides drawn as text: text blocks, tables, fill and text colors, bold, italic and underline at their positions, scaled to the window width (redrawn when it changes, unless there are unsaved edits). Type directly on the text and `:w`. Only the changed text is rewritten; everything else in the file is kept.
+A `.pptx` opens with its slides drawn as text: text blocks, tables, cell and box fill colors, accent text colors, bold, italic and underline at their positions on the editor's own background, scaled to the window width (redrawn when it changes, unless there are unsaved edits). Type directly on the text and `:w`. Only the changed text is rewritten; everything else in the file is kept.
 
 Editing:
 
@@ -38,7 +38,7 @@ Not supported:
 * Speaker notes are not shown
 * Paragraphs that are not completely on screen are read-only
 * No new or deleted paragraphs or slides; creating a new `.pptx`
-* Images (including background pictures), charts, SmartArt, rotation, font sizes and table styles are not drawn, so the background is darkened where light text would otherwise be unreadable; text that does not fit its box runs on below it
+* Images (including background pictures), charts, SmartArt, rotation, font sizes and table styles and slide backgrounds are not drawn (near-black, near-white and very pale text uses the editor's color); text that does not fit its box runs on below it
 
 ## Development
 
